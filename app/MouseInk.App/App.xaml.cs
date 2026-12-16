@@ -56,15 +56,27 @@ public partial class App : Application
         UnhandledException += (_, e) => e.Handled = true;
     }
 
+    static void Trace(string m)
+    {
+        try
+        {
+            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "startup.log"),
+                DateTime.Now.ToString("HH:mm:ss.fff") + " " + m + "\r\n");
+        }
+        catch { }
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Config.Load();
-        Actions.Initialize();
-        Tray = new TrayService();
-        Tray.Create();
-        MainWindow = new MainWindow();
-        if (!Config.GetBool("ShowTrayIcon", true))
-            MainWindow.Activate();
+        Trace("OnLaunched enter");
+        try { Config.Load(); Trace("config loaded"); } catch (Exception ex) { Trace("config FAILED: " + ex); }
+        try { Actions.Initialize(); Trace("actions init"); } catch (Exception ex) { Trace("actions FAILED: " + ex); }
+        try { Tray = new TrayService(); Tray.Create(); Trace("tray created"); } catch (Exception ex) { Trace("tray FAILED: " + ex); }
+        try { MainWindow = new MainWindow(); Trace("mainwindow created"); } catch (Exception ex) { Trace("mainwindow FAILED: " + ex); }
+        try {
+            if (!Config.GetBool("ShowTrayIcon", true)) { MainWindow!.Activate(); Trace("activated"); }
+            Trace("OnLaunched done");
+        } catch (Exception ex) { Trace("activate FAILED: " + ex); }
     }
 
     public static void OpenSettings()
