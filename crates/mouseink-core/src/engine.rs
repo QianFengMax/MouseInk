@@ -121,7 +121,13 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) ->
         if snapshot.active {
           if snapshot.moving && snapshot.points.len() >= 3 {
             let pts: Vec<MiPoint> = snapshot.points.iter().map(|p| MiPoint { x: p.x, y: p.y }).collect();
-            let rec = recognizer::recognize(&pts, sensitive);
+            let (gestures_v, start_dist) = {
+              let c = cfg();
+              (c.raw.get("Gestures").cloned().unwrap_or(Value::Array(Vec::new())),
+               c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance"))
+                 .and_then(Value::as_i64).unwrap_or(10) as i32)
+            };
+            let rec = recognizer::recognize_with_templates(&pts, sensitive, start_dist, &gestures_v);
             if rec.sign.is_empty() {
               if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { unsafe { cb(); } }
             } else {

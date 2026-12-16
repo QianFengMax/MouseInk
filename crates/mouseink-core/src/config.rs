@@ -23,21 +23,21 @@ pub struct MouseGestureConfig {
   #[serde(default = "d8")] pub offset: i32,
 }
 fn yes() -> bool { true }
-fn d10() -> i32 { 10 }
+fn d10() -> i32 { 5 }   // 原版 StartDistance 默认 5
 fn d1000() -> u64 { 1000 }
 fn d3() -> i32 { 3 }
 fn d50() -> i32 { 50 }
-fn d16() -> i32 { 16 }
-fn d8() -> i32 { 8 }
+fn d16() -> i32 { 26 }  // 原版 FontSize 默认 26
+fn d8() -> i32 { 150 }  // 原版 Offset 默认 150
 fn fail_color() -> String { "#CAD0D3".into() }
 fn draw_color() -> String { "#E47542".into() }
 
 impl Default for MouseGestureConfig {
   fn default() -> Self {
-    Self { open: true, wheel_switch: true, start_distance: 10, timeout: 1000,
+    Self { open: true, wheel_switch: true, start_distance: 5, timeout: 1000,
       restore_event: false, add_mode: false, fail_color: fail_color(), draw_color: draw_color(),
       draw_result: true, draw_trace: true, trace_width: 3, trace_arrow: true,
-      sensitive: 50, font_size: 16, offset: 8 }
+      sensitive: 50, font_size: 26, offset: 150 }
   }
 }
 
@@ -132,64 +132,8 @@ fn merge_defaults(v: &mut Value) {
   }
 }
 
+/// 原版 MouseInc 完整默认配置（来自 REA 逆向样本 res/DEFAULT.json）
 pub fn default_config_json() -> Value {
-  json!({
-    "Language": "auto",
-    "ShowTrayIcon": true,
-    "VolumeControlSound": true,
-    "VolumeSoundIndex": 0,
-    "WheelAltControl": true,
-    "AltDrag": true,
-    "AutoClip": false,
-    "FastPaste": true,
-    "KeySound": false,
-    "KeySoundIndex": 0,
-    "WheelThrough": false,
-    "WheelNatural": false,
-    "CapsLockLed": false,
-    "CapsUnlock": false,
-    "IgnoreFullScreen": true,
-    "Administrator": false,
-    "OcrService": 0,
-    "MouseGesture": {
-      "Open": true, "WheelSwitch": true, "StartDistance": 10, "Timeout": 1000,
-      "RestoreEvent": false, "AddMode": false, "FailColor": "#CAD0D3",
-      "DrawColor": "#E47542", "DrawResult": true, "DrawTrace": true,
-      "TraceWidth": 3, "TraceArrow": true, "Sensitive": 50, "FontSize": 16, "Offset": 8
-    },
-    "WheelEdge": { "Open": true },
-    "HotCorner": {
-      "Open": false,
-      "TopLeft": { "Valid": true, "Name": "切换桌面", "Actions": [["SendKeys", "Win+Tab"]] },
-      "BottomLeft": { "Valid": true, "Name": "开始菜单", "Actions": [["SendKeys", "Win"]] },
-      "BottomRight": { "Valid": true, "Name": "显示桌面", "Actions": [["SendKeys", "Win+D"]] },
-      "TopRight": { "Valid": false, "Name": "关闭程序", "Actions": [["SendKeys", "Alt+F4"]] }
-    },
-    "ClipboardManager": { "Open": false, "Menu": [] },
-    "Keycast": { "Open": false, "IgnoreSingle": false, "X": 40, "Y": 84, "Space": 50,
-      "FontSize": 32, "Fade": 5, "TextColor": "#FFFFFF", "TextShadowColor": "#141414",
-      "BackgroundColor": "#353535" },
-    "Gestures": [
-      { "Sign": "UP", "Data": [0,259,0,247,0,237,0,224,0,203,0,169,0,140,0,106,0,96,1,63,2,34,2,13,3,0] },
-      { "Sign": "DOWN", "Data": [0,0,0,13,0,26,0,44,0,56,0,66,0,76,0,89,0,99] },
-      { "Sign": "LEFT", "Data": [259,0,247,0,237,0,224,0,203,0,169,0,140,0,106,0,96,0,63,1,34,2,13,2,0,3] },
-      { "Sign": "RIGHT", "Data": [0,0,13,0,26,0,44,0,56,0,66,0,76,0,89,0,99,0] }
-    ],
-    "MatchGlobal": [
-      { "Valid": true, "Name": "复制", "Sign": "UP", "Actions": [["SendKeys", "Ctrl+C"]] },
-      { "Valid": true, "Name": "粘贴", "Sign": "DOWN", "Actions": [["SendKeys", "Ctrl+V"]] },
-      { "Valid": true, "Name": "后退", "Sign": "LEFT", "Actions": [["SendKeys", "Alt+Left"]] },
-      { "Valid": true, "Name": "前进", "Sign": "RIGHT", "Actions": [["SendKeys", "Alt+Right"]] },
-      { "Valid": true, "Name": "上方标签", "Sign": "WheelSwitchUp", "Actions": [["SendKeys", "Ctrl+PageUp"]] },
-      { "Valid": true, "Name": "下方标签", "Sign": "WheelSwitchDown", "Actions": [["SendKeys", "Ctrl+PageDown"]] }
-    ],
-    "MatchCustom": [],
-    "Hotkeys": [
-      { "Valid": true, "Keys": "Ctrl+PrtSc", "Name": "高质量截图",
-        "Actions": [["ScreenshotHQ", "ToFile", "DrawCursor|TransparencyGrid"]] }
-    ],
-    "Excludes": [],
-    "Copy": [],
-    "CustomMatch": []
-  })
+  static RAW: &str = include_str!("../res/DEFAULT.json");
+  serde_json::from_str(RAW).unwrap_or_else(|_| json!({}))
 }

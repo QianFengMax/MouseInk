@@ -68,7 +68,12 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
   pts: *const MiPoint, len: i32, sensitive: i32) -> *const MiRecognition {
   if pts.is_null() || len < 3 { return std::ptr::null(); }
   let slice = std::slice::from_raw_parts(pts, len as usize);
-  let rec = crate::recognizer::recognize(slice, sensitive);
+  let (gestures, start_distance) = crate::engine::with_config(|c| {
+    (c.raw.get("Gestures").cloned().unwrap_or(serde_json::Value::Array(Vec::new())),
+     c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance"))
+       .and_then(serde_json::Value::as_i64).unwrap_or(10) as i32)
+  }).unwrap_or((serde_json::Value::Array(Vec::new()), 10));
+  let rec = crate::recognizer::recognize_with_templates(slice, sensitive, start_distance, &gestures);
   // into_raw 使 CString 永久存活，指针在 C# 读取前保持有效；调用方用 mi_free_recognition 释放外壳
   let name_str = rec.name();
   let sign = CString::new(rec.sign).unwrap_or_default().into_raw();

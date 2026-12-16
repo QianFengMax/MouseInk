@@ -1,158 +1,204 @@
-//! $1 Unistroke 手势识别器（Wobbrock 算法），返回 sign 与置信度。
+//! 手势识别：忠实还原原版 MouseInc 算法（方向链 + 归一化 + DTW 双重匹配）。
+//! 参考 REA 逆向源码 gesture_recognizer.hpp。
 use crate::ffi::MiPoint;
-
-const N: usize = 64;
-const SQUARE: f64 = 250.0;
-const HALF_DIAGONAL: f64 = 176.77669529663687; // 125.0 * sqrt(2)
+use serde_json::Value;
 
 pub struct Recognition { pub sign: String, pub confidence: f64 }
 impl Recognition {
   pub fn name(&self) -> String { self.sign.clone() }
 }
 
-fn dist(a: (f64,f64), b: (f64,f64)) -> f64 { ((a.0-b.0).powi(2) + (a.1-b.1).powi(2)).sqrt() }
-fn path_length(pts: &[(f64,f64)]) -> f64 {
+#[derive(Clone, Copy, Debug)]
+struct P { x: f64, y: f64 }
+
+fn dist(a: P, b: P) -> f64 { ((a.x-b.x).powi(2) + (a.y-b.y).powi(2)).sqrt() }
+
+fn path_length(pts: &[P]) -> f64 {
   let mut d = 0.0;
   for w in pts.windows(2) { d += dist(w[0], w[1]); }
   d
 }
-fn resample(mut pts: Vec<(f64,f64)>, n: usize) -> Vec<(f64,f64)> {
-  let interval = path_length(&pts) / (n as f64 - 1.0);
-  if interval <= 0.0 { return vec![pts[0]; n]; }
-  let mut out = Vec::with_capacity(n + 1);
-  out.push(pts[0]);
-  let mut d = 0.0;
-  let mut i = 1usize;
-  while i < pts.len() && out.len() < n {
-    let step = dist(pts[i-1], pts[i]);
-    if d + step >= interval {
-      let t = (interval - d) / step;
-      let q = (pts[i-1].0 + t * (pts[i].0 - pts[i-1].0),
-               pts[i-1].1 + t * (pts[i].1 - pts[i-1].1));
+
+/// 重采样到 n 个点（与原版 resample 一致）
+fn resample(pts: &[P], n: usize) -> Vec<P> {
+  if pts.is_empty() { return Vec::new(); }
+  if pts.len() == 1 { return vec![pts[0]; n]; }
+  let total = path_length(pts);
+  if total < 1e-5 { return vec![pts[0]; n]; }
+  let interval = total / (n as f64 - 1.0);
+  let mut d_acc = 0.0;
+  let mut src: Vec<P> = pts.to_vec();
+  let mut out: Vec<P> = Vec::with_capacity(n);
+  out.push(src[0]);
+  let mut i = 1;
+  while i < src.len() {
+    let d = dist(src[i], src[i-1]);
+    if d_acc + d >= interval && d > 1e-6 {
+      let t = (interval - d_acc) / d;
+      let q = P { x: src[i-1].x + t*(src[i].x-src[i-1].x), y: src[i-1].y + t*(src[i].y-src[i-1].y) };
       out.push(q);
-      pts.insert(i, q);
-      d = 0.0;
+      src.insert(i, q);
+      d_acc = 0.0;
+      if out.len() == n - 1 { break; }
     } else {
-      d += step;
+      d_acc += d;
     }
     i += 1;
   }
   while out.len() < n { out.push(*pts.last().unwrap()); }
-  out.truncate(n);
   out
 }
-fn centroid(pts: &[(f64,f64)]) -> (f64,f64) {
-  let n = pts.len() as f64;
-  if n == 0.0 { return (0.0, 0.0); }
-  (pts.iter().map(|p| p.0).sum::<f64>()/n, pts.iter().map(|p| p.1).sum::<f64>()/n)
-}
-fn rotate_by(pts: &[(f64,f64)], radians: f64) -> Vec<(f64,f64)> {
-  let c = centroid(pts);
-  let (s, co) = (radians.sin(), radians.cos());
-  pts.iter().map(|&(x,y)| {
-    let (x1,y1) = (x - c.0, y - c.1);
-    (x1*co - y1*s + c.0, x1*s + y1*co + c.1)
+
+/// 归一化到 0..100 网格（原版 normalize_100：细长手势按长边、扁的按各自轴）
+fn normalize_100(pts: &[P]) -> Vec<P> {
+  if pts.is_empty() { return Vec::new(); }
+  let mut min_x = pts[0].x; let mut max_x = pts[0].x;
+  let mut min_y = pts[0].y; let mut max_y = pts[0].y;
+  for p in pts {
+    if p.x < min_x { min_x = p.x; } if p.x > max_x { max_x = p.x; }
+    if p.y < min_y { min_y = p.y; } if p.y > max_y { max_y = p.y; }
+  }
+  let w = max_x - min_x;
+  let h = max_y - min_y;
+  let span = w.max(h).max(1.0);
+  pts.iter().map(|p| {
+    let nx = if w / span < 0.28 { (p.x - min_x) / span * 100.0 } else { (p.x - min_x) / w.max(1.0) * 100.0 };
+    let ny = if h / span < 0.28 { (p.y - min_y) / span * 100.0 } else { (p.y - min_y) / h.max(1.0) * 100.0 };
+    P { x: nx, y: ny }
   }).collect()
 }
-fn scale_to_square(pts: &[(f64,f64)]) -> Vec<(f64,f64)> {
-  let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
-  let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
-  let minx = xs.iter().cloned().fold(f64::INFINITY, f64::min);
-  let maxx = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-  let miny = ys.iter().cloned().fold(f64::INFINITY, f64::min);
-  let maxy = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-  let size = (maxx-minx).max(maxy-miny);
-  if size == 0.0 { return pts.to_vec(); }
-  let c = centroid(pts);
-  pts.iter().map(|&(x,y)| ((x-c.0)*SQUARE/size, (y-c.1)*SQUARE/size)).collect()
-}
-fn translate_to_origin(pts: &[(f64,f64)]) -> Vec<(f64,f64)> {
-  let c = centroid(pts);
-  pts.iter().map(|&(x,y)| (x - c.0, y - c.1)).collect()
-}
-fn preprocess(pts: &[(f64,f64)]) -> Vec<(f64,f64)> {
-  let r = resample(pts.to_vec(), N);
-  let c = centroid(&r);
-  let indicative = -(c.1 - r[0].1).atan2(c.0 - r[0].0);
-  let rotated = rotate_by(&r, indicative);
-  translate_to_origin(&scale_to_square(&rotated))
-}
-fn template(name: &str) -> Vec<(f64,f64)> {
-  let line = |x2: f64, y2: f64| -> Vec<(f64,f64)> {
-    (0..N).map(|i| { let t = i as f64 / (N-1) as f64; (t*x2, t*y2) }).collect()
-  };
-  // 两段折线：先到 p1 再到 p2
-  let poly = |pts: &[(f64,f64)]| -> Vec<(f64,f64)> {
-    let half = N / 2;
-    let mut out = Vec::with_capacity(N);
-    for i in 0..half { let t = i as f64 / (half-1).max(1) as f64; out.push((pts[0].0*t, pts[0].1*t)); }
-    let p1 = pts[0];
-    for i in 0..(N-half) { let t = i as f64 / ((N-half)-1).max(1) as f64;
-      out.push((p1.0 + (pts[1].0-p1.0)*t, p1.1 + (pts[1].1-p1.1)*t)); }
-    out
-  };
-  match name {
-    "UP"    => line(0.0, -100.0),
-    "DOWN"  => line(0.0, 100.0),
-    "LEFT"  => line(-100.0, 0.0),
-    "RIGHT" => line(100.0, 0.0),
-    "UP_LEFT"   => line(-100.0, -100.0),
-    "UP_RIGHT"  => line(100.0, -100.0),
-    "DOWN_LEFT" => line(-100.0, 100.0),
-    "DOWN_RIGHT"=> line(100.0, 100.0),
-    // L 形：先竖直再水平（大写 L 的书写方向：下 → 右）
-    "L_DOWN_RIGHT" => poly(&[(0.0, 100.0), (100.0, 0.0)]),
-    "L_RIGHT_DOWN" => poly(&[(100.0, 0.0), (0.0, 100.0)]),
-    "L_UP_RIGHT"   => poly(&[(0.0, -100.0), (100.0, 0.0)]),
-    "L_RIGHT_UP"   => poly(&[(100.0, 0.0), (0.0, -100.0)]),
-    _ => line(0.0, -100.0),
+
+/// DTW 距离（带窗口，比原版略放宽）
+fn dtw_distance(a: &[P], b: &[P]) -> f64 {
+  let n = a.len(); let m = b.len();
+  if n == 0 || m == 0 { return 1e18; }
+  let mut dp = vec![1e18f64; (n+1)*(m+1)];
+  dp[0] = 0.0;
+  let window = (n as i64 - m as i64).unsigned_abs() as usize + 6;
+  for i in 1..=n {
+    let j_start = if i > window { i - window } else { 1 };
+    let j_end = (i + window).min(m);
+    for j in j_start..=j_end {
+      let cost = dist(a[i-1], b[j-1]);
+      let prev = dp[(i-1)*(m+1)+j].min(dp[i*(m+1)+(j-1)]).min(dp[(i-1)*(m+1)+(j-1)]);
+      dp[i*(m+1)+j] = cost + prev;
+    }
   }
-}
-fn min_distance(a: &[(f64,f64)], b: &[(f64,f64)]) -> f64 {
-  a.iter().zip(b.iter()).map(|(p,q)| dist(*p,*q)).sum::<f64>() / a.len() as f64
+  dp[n*(m+1)+m] / (n.max(m) as f64)
 }
 
-/// 识别主入口。sensitive 0-100 越大越宽松（影响通过阈值）。
-pub fn recognize(points: &[MiPoint], sensitive: i32) -> Recognition {
-  if points.len() < 3 { return Recognition { sign: String::new(), confidence: 0.0 }; }
-  let pts: Vec<(f64,f64)> = points.iter().map(|p| (p.x as f64, p.y as f64)).collect();
+fn angle_seg(angle: f64) -> &'static str {
+  if angle >= -45.0 && angle < 45.0 { "RIGHT" }
+  else if angle >= 45.0 && angle < 135.0 { "DOWN" }
+  else if angle >= -135.0 && angle < -45.0 { "UP" }
+  else { "LEFT" }
+}
 
-  // 1) 基本四方向：用整体位移向量判定（$1 的旋转对齐对纯直线会失效，故单列）
-  let first = pts[0];
-  let last = *pts.last().unwrap();
-  let dx = last.0 - first.0;
-  let dy = last.1 - first.1;
-  let straightness = {
-    // 轨迹总长度 vs 首尾直线距离，接近 1 说明是直线手势
-    let total = path_length(&pts);
-    let chord = (dx*dx + dy*dy).sqrt();
-    if total <= 0.0 { 0.0 } else { chord / total }
-  };
+/// 方向链识别：把轨迹切成方向段并拼接成 Sign（原版 classify_direction_chain）
+fn classify_direction_chain(points: &[MiPoint]) -> String {
+  if points.len() < 2 { return String::new(); }
+  let raw: Vec<P> = points.iter().map(|p| P { x: p.x as f64, y: p.y as f64 }).collect();
+  let mut dirs: Vec<&str> = Vec::new();
+  let mut anchor = raw[0];
+  for i in 1..raw.len() {
+    let dx = raw[i].x - anchor.x;
+    let dy = raw[i].y - anchor.y;
+    if (dx*dx + dy*dy).sqrt() < 24.0 { continue; }
+    let angle = dy.atan2(dx) * 180.0 / std::f64::consts::PI;
+    let mut seg = "";
+    if dirs.is_empty() && i + 3 >= raw.len() {
+      // 单段斜线特判
+      if angle >= -67.5 && angle < -22.5 { seg = "/ UP"; }
+      else if angle >= 22.5 && angle < 67.5 { seg = "\\ DOWN"; }
+      else if angle >= 112.5 && angle < 157.5 { seg = "/ DOWN"; }
+      else if angle >= -157.5 && angle < -112.5 { seg = "\\ UP"; }
+    }
+    let seg_final = if seg.is_empty() { angle_seg(angle) } else { seg };
+    if dirs.last().map_or(true, |l| *l != seg_final) { dirs.push(seg_final); }
+    anchor = raw[i];
+  }
+  if dirs.is_empty() { return String::new(); }
+  if dirs.len() == 1 {
+    let last = raw[raw.len()-1];
+    let ddx = last.x - raw[0].x;
+    let ddy = last.y - raw[0].y;
+    if (ddx*ddx+ddy*ddy).sqrt() < 6.0 { return String::new(); }
+    let angle = ddy.atan2(ddx) * 180.0 / std::f64::consts::PI;
+    if angle >= -65.0 && angle < -25.0 { return "/ UP".into(); }
+    if angle >= 25.0 && angle < 65.0 { return "\\ DOWN".into(); }
+    if angle >= 115.0 && angle < 155.0 { return "/ DOWN".into(); }
+    if angle >= -155.0 && angle < -115.0 { return "\\ UP".into(); }
+    return dirs[0].to_string();
+  }
+  if dirs.len() <= 3 {
+    let mut joined = dirs[0].to_string();
+    for d in dirs.iter().skip(1) {
+      if d.contains(' ') { continue; }
+      joined.push('-'); joined.push_str(d);
+    }
+    return joined;
+  }
+  if dirs.len() == 4 {
+    let d = &dirs;
+    if d[0]=="DOWN" && d[1]=="RIGHT" && d[2]=="UP" && d[3]=="LEFT" { return "SQUARE".into(); }
+    if d[0]=="DOWN" && d[1]=="LEFT" && d[2]=="UP" && d[3]=="RIGHT" { return "SQUARE 2".into(); }
+  }
+  String::new()
+}
 
-  if straightness > 0.80 {
-    // 直线手势：按主方向归类
-    let (sign, aligned) = if dx.abs() >= dy.abs() {
-      if dx > 0.0 { ("RIGHT", dx.abs()) } else { ("LEFT", dx.abs()) }
-    } else {
-      if dy > 0.0 { ("DOWN", dy.abs()) } else { ("UP", dy.abs()) }
-    };
-    let chord = (dx*dx + dy*dy).sqrt();
-    let confidence = if chord <= 0.0 { 0.0 } else { (aligned / chord).max(0.0).min(1.0) };
-    let threshold = 0.55 - (sensitive.clamp(0,100) as f64 / 100.0) * 0.25;
-    if confidence < threshold { return Recognition { sign: String::new(), confidence }; }
-    return Recognition { sign: sign.to_string(), confidence };
+/// 主识别入口。gestures 为配置中的模板数组 [{Sign, Data}]。
+pub fn recognize_with_templates(points: &[MiPoint], sensitive: i32, start_distance: i32, gestures: &Value) -> Recognition {
+  if points.len() < 2 { return Recognition { sign: String::new(), confidence: 0.0 }; }
+  let user_pts: Vec<P> = points.iter().map(|p| P { x: p.x as f64, y: p.y as f64 }).collect();
+  if path_length(&user_pts) < start_distance.max(5) as f64 {
+    return Recognition { sign: String::new(), confidence: 0.0 };
   }
 
-  // 2) 非直线手势：$1 算法匹配已注册模板（模板来自配置中的 Gestures，这里用内置常见形状）
-  let cand = preprocess(&pts);
-  let mut best = (String::new(), f64::INFINITY);
-  for name in ["UP","DOWN","LEFT","RIGHT","UP_LEFT","UP_RIGHT","DOWN_LEFT","DOWN_RIGHT","L_DOWN_RIGHT","L_RIGHT_DOWN","L_UP_RIGHT","L_RIGHT_UP"] {
-    let tmpl = preprocess(&template(name));
-    let d = min_distance(&cand, &tmpl);
-    if d < best.1 { best = (name.to_string(), d); }
+  let dir_sign = classify_direction_chain(points);
+  const N: usize = 32;
+  let user_norm = normalize_100(&resample(&user_pts, N));
+
+  let mut best_sign = String::new();
+  let mut best_score = f64::INFINITY;
+  if let Some(arr) = gestures.as_array() {
+    for tmpl in arr {
+      let sign = tmpl.get("Sign").and_then(Value::as_str).unwrap_or("");
+      let data = tmpl.get("Data").and_then(Value::as_array);
+      if sign.is_empty() { continue; }
+      let Some(data) = data else { continue; };
+      let mut tpts: Vec<P> = Vec::new();
+      let nums: Vec<f64> = data.iter().filter_map(|v| v.as_f64()).collect();
+      let mut i = 0;
+      while i + 1 < nums.len() { tpts.push(P { x: nums[i], y: nums[i+1] }); i += 2; }
+      if tpts.len() < 2 { continue; }
+      let tmpl_norm = normalize_100(&resample(&tpts, N));
+      if tmpl_norm.len() != user_norm.len() { continue; }
+      let mut sum_e = 0.0;
+      for k in 0..N { sum_e += dist(user_norm[k], tmpl_norm[k]); }
+      let avg_e = sum_e / N as f64;
+      let dtw = dtw_distance(&user_norm, &tmpl_norm);
+      let combined = avg_e * 0.55 + dtw * 0.45;
+      if combined < best_score { best_score = combined; best_sign = sign.to_string(); }
+    }
   }
-  let confidence = (1.0 - best.1 / HALF_DIAGONAL).max(0.0).min(1.0);
-  let threshold = 0.55 - (sensitive.clamp(0,100) as f64 / 100.0) * 0.25;
-  if confidence < threshold { Recognition { sign: String::new(), confidence } }
-  else { Recognition { sign: best.0, confidence } }
+
+  let threshold = 22.0 + (100.0 - sensitive.clamp(0,100) as f64) * 0.28;
+  // 方向链命中模板则以方向链为准
+  if !dir_sign.is_empty() {
+    if let Some(arr) = gestures.as_array() {
+      for tmpl in arr {
+        if tmpl.get("Sign").and_then(Value::as_str) == Some(dir_sign.as_str()) && best_score > 16.0 {
+          return Recognition { sign: dir_sign, confidence: 1.0 };
+        }
+      }
+    }
+  }
+  if best_score <= threshold {
+    let conf = (1.0 - best_score / threshold).max(0.0).min(1.0);
+    Recognition { sign: best_sign, confidence: conf }
+  } else if !dir_sign.is_empty() {
+    Recognition { sign: dir_sign, confidence: 0.5 }
+  } else {
+    Recognition { sign: String::new(), confidence: 0.0 }
+  }
 }
