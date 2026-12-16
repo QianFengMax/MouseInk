@@ -350,7 +350,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
     let mg = c.raw.get("MouseGesture");
     let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
     let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
-    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 5) as i32, gi("Timeout", 1000) as u64)
+    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 10) as i32, gi("Timeout", 1000) as u64)
   }).unwrap_or((true, true, 5, 1000));
   let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open, wheel_through, wheel_natural)
     = with_config(|c| (
@@ -523,8 +523,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
               let mi_pts: Vec<crate::ffi::MiPoint> = points.iter().map(|p| crate::ffi::MiPoint { x: p.x, y: p.y }).collect();
               let (sens, sd) = with_config(|c| (
                 c.raw.get("MouseGesture").and_then(|g| g.get("Sensitive")).and_then(Value::as_i64).unwrap_or(50) as i32,
-                c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(Value::as_i64).unwrap_or(5) as i32))
-                .unwrap_or((50, 5));
+                c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(Value::as_i64).unwrap_or(10) as i32))
+                .unwrap_or((50, 10));
               let gestures = with_config(|c| c.raw.get("Gestures").cloned().unwrap_or(Value::Array(vec![])))
                 .unwrap_or(Value::Array(vec![]));
               let rec = recognizer::recognize_with_templates(&mi_pts, sens, sd, &gestures);
@@ -697,17 +697,20 @@ unsafe extern "system" fn kbd_proc(code: i32, wp: usize, lp: isize) -> isize {
 }
 
 pub fn adjust_brightness(dir: &str) {
+  // 原版逻辑（反编译 FUN_0045edca）：up = +5, down = -5, 其它（DEFAULT）= 100，然后 clamp [0,100]
   let cur = {
     let mut st = STATE.lock().unwrap();
-    let c = match dir.to_ascii_lowercase().as_str() {
-      "up" => (st.brightness + 10).min(100),
-      "down" => (st.brightness - 10).max(0),
+    let v = match dir.to_ascii_lowercase().as_str() {
+      "up" => (st.brightness + 5).clamp(0, 100),
+      "down" => (st.brightness - 5).clamp(0, 100),
       _ => 100,
     };
-    st.brightness = c;
-    c
+    st.brightness = v;
+    v
   };
   apply_gamma(cur);
+  let msg = format!("当前亮度 {cur}%");
+  crate::osd::show_banner("MouseInc", &msg, 1800);
 }
 
 fn apply_gamma(pct: i32) {

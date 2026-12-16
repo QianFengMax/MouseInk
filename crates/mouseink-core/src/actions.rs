@@ -408,7 +408,7 @@ pub fn expand(cfg: &Config, input: &str, target: w::HWND, auto_url_encode: bool)
   out = out.replace("%fullpath%", &full);
   out = out.replace("%filename%", &fname);
   out = out.replace("%pid%", &pid.to_string());
-  out = out.replace("%port%", &crate::settings_server::port().to_string());
+  out = out.replace("%port%", "0"); // 原生窗口实现，无本地 HTTP 端口
   let _ = cfg;
   // 环境变量
   let wide = w::wide(&out);

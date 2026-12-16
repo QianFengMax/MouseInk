@@ -12,7 +12,6 @@ pub mod notify;
 pub mod ocr;
 pub mod osd;
 pub mod recognizer;
-pub mod settings_server;
 pub mod snapshot;
 pub mod sound;
 pub mod tray;
