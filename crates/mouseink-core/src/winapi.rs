@@ -413,6 +413,7 @@ extern "system" {
   pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
   pub fn QueryFullProcessImageNameW(hProcess: isize, dwFlags: u32, lpExeName: *mut u16, lpdwSize: *mut u32) -> i32;
   pub fn GetLastError() -> u32;
+  pub fn SetLastError(dwErrorCode: u32);
 }
 
 #[link(name = "gdi32")]

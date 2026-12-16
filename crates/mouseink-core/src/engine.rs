@@ -217,7 +217,7 @@ fn create_main_window() -> w::HWND {
     crate::engine::main_wndproc(h, msg, wp, lp)
   }
   unsafe {
-    // 注意：所有 wide() 必须绑定到具名变量，否则临时 Vec 立即释放 → 悬垂指针
+    // 所有 wide() 必须绑定具名变量（临时 Vec 释放会造成悬垂指针）
     let cls_name = w::wide("MouseIncMainHiddenWnd");
     let win_title = w::wide("MouseInc");
     let hinst = module_handle();
@@ -235,17 +235,26 @@ fn create_main_window() -> w::HWND {
       lpszClassName: cls_name.as_ptr(),
       hIconSm: 0,
     };
+    w::SetLastError(0);
     let atom = w::RegisterClassExW(&wc);
-    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={}", w::GetLastError()));
-    // 已注册（atom=0 且 ERROR_CLASS_ALREADY_EXISTS=1410）也继续
+    let err_reg = w::GetLastError();
+    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={err_reg} cls={:?}", cls_name));
+    // 若注册失败且不是"已存在"，直接返回
+    if atom == 0 && err_reg != 1410 { // 1410 = ERROR_CLASS_ALREADY_EXISTS
+      log_start(&format!("create_main_window: register failed hard err={err_reg}"));
+      return 0;
+    }
+
+    // 用 WS_POPUP 创建 0 尺寸隐藏消息窗口（WS_OVERLAPPEDWINDOW 在 0 尺寸时可能异常）
+    w::SetLastError(0);
     let hwnd = w::CreateWindowExW(
       0,
       cls_name.as_ptr(),
       win_title.as_ptr(),
-      w::WS_OVERLAPPEDWINDOW,
+      w::WS_POPUP,
       0, 0, 0, 0,
       0, 0,
-      0,  // hInstance=NULL：沿用类注册时的模块，避免 183 ALREADY_EXISTS
+      hinst,
       std::ptr::null_mut(),
     );
     log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={}", w::GetLastError()));
