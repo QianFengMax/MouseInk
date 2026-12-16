@@ -25,7 +25,7 @@ for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
             meta.append({
                 "type": tname, "name": nname, "lang": lang,
                 "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-                "offset": d.OffsetToData, "rva": d.RVA, "file": fn,
+                "offset": d.OffsetToData, "file": fn,
             })
             print(f"RES {tname}/{nname} lang={lang} size={len(data)} -> {fn}")
 
