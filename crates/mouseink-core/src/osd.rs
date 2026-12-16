@@ -115,7 +115,7 @@ fn create_layer(cls: &str, x: i32, y: i32, wd: i32, ht: i32,
     w::CreateWindowExW(
       w::WS_EX_LAYERED | w::WS_EX_TRANSPARENT | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW | w::WS_EX_NOACTIVATE,
       cls_w.as_ptr(), title_w.as_ptr(), w::WS_POPUP, x, y, wd, ht, 0, 0,
-      hinst, std::ptr::null_mut())
+      0, std::ptr::null_mut())
   }
 }
 

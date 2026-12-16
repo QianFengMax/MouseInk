@@ -245,7 +245,7 @@ fn create_main_window() -> w::HWND {
       w::WS_OVERLAPPEDWINDOW,
       0, 0, 0, 0,
       0, 0,
-      hinst,
+      0,  // hInstance=NULL：沿用类注册时的模块，避免 183 ALREADY_EXISTS
       std::ptr::null_mut(),
     );
     log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={}", w::GetLastError()));
