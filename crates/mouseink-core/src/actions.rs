@@ -20,7 +20,7 @@ pub fn execute_list(cfg: &Config, list: &[Value], target: w::HWND, gesture_pts: 
   }
 }
 
-fn resolve_root(target: w::HWND) -> w::HWND {
+fn resolve_root(mut target: w::HWND) -> w::HWND {
   unsafe {
     if target == 0 || w::IsWindow(target) == 0 { target = w::GetForegroundWindow(); }
     let root = w::GetAncestor(target, w::GA_ROOT);
