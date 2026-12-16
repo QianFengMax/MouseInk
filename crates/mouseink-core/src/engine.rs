@@ -1,5 +1,4 @@
 //! 引擎：忠实复刻原版 MouseInc 钩子状态机（低层钩子零阻塞 + PostMessage 延迟执行）。
-  log_start(&format!("exec: json={}", v));
 //! 规格来源：docs/RE/main.md
 use crate::{actions, config::Config, recognizer, winapi as w};
 use serde_json::Value;
