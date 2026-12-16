@@ -85,8 +85,8 @@ fn to_clipboard(hbm: w::HBITMAP) {
 }
 
 fn save_bitmap_dialog(hbm: w::HBITMAP) {
-  // 需要 GDI+ 编码 PNG；为保持无外部依赖，这里退化为提示
-  crate::osd::show_banner("MouseInc", "保存截图需要 GDI+ 编码（待补齐）", 2200);
+  // 原版：GDI+ 编码 PNG，默认名 MouseInc_Screenshot.png，弹保存对话框
+  crate::gdiplus::save_png_dialog(hbm, "MouseInc_Screenshot.png");
   delete_bitmap(hbm);
 }
 
@@ -385,7 +385,31 @@ pub fn stick_from_clipboard() {
 }
 
 pub fn clipboard_to_file() {
-  crate::osd::show_banner("MouseInc", "剪贴板位图保存待补齐", 2200);
+  const CF_BITMAP: u32 = 2;
+  unsafe {
+    if w::OpenClipboard(0) == 0 { return; }
+    let h = w::GetClipboardData(CF_BITMAP);
+    if h == 0 { w::CloseClipboard(); return; }
+    let src_bmp = h as w::HBITMAP;
+    let wd = bitmap_width(src_bmp);
+    let ht = bitmap_height(src_bmp);
+    if wd <= 0 || ht <= 0 { w::CloseClipboard(); return; }
+    let screen = w::GetDC(0);
+    let mem = w::CreateCompatibleDC(screen);
+    let copy = w::CreateCompatibleBitmap(screen, wd, ht);
+    let old = w::SelectObject(mem, copy);
+    let src_mem = w::CreateCompatibleDC(screen);
+    let sold = w::SelectObject(src_mem, src_bmp);
+    w::BitBlt(mem, 0, 0, wd, ht, src_mem, 0, 0, 0x00CC0020);
+    w::SelectObject(src_mem, sold);
+    w::DeleteDC(src_mem);
+    w::SelectObject(mem, old);
+    w::DeleteDC(mem);
+    w::ReleaseDC(0, screen);
+    w::CloseClipboard();
+    crate::gdiplus::save_png_dialog(copy, "MouseInc_Snapshot.png");
+    delete_bitmap(copy);
+  }
 }
 
 pub fn show_qrcode(encoded: &str) {

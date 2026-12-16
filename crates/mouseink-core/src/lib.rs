@@ -6,6 +6,7 @@ pub mod clipmenu;
 pub mod config;
 pub mod engine;
 pub mod ffi;
+pub mod gdiplus;
 pub mod matchrule;
 pub mod miscextra;
 pub mod notify;

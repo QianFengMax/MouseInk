@@ -333,6 +333,7 @@ extern "system" {
   pub fn SetForegroundWindow(hWnd: HWND) -> i32;
   pub fn GetWindowThreadProcessId(hWnd: HWND, pid: *mut u32) -> u32;
   pub fn GetWindowTextW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
+  pub fn GetDlgItem(hDlg: HWND, nIDDlgItem: i32) -> HWND;
   pub fn GetWindowTextLengthW(hWnd: HWND) -> i32;
   pub fn GetClassNameW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
   pub fn EnumWindows(lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
@@ -400,6 +401,7 @@ extern "system" {
   pub fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> isize;
   pub fn GlobalLock(hMem: isize) -> *mut c_void;
   pub fn GlobalUnlock(hMem: isize) -> i32;
+  pub fn GlobalSize(hMem: isize) -> usize;
   pub fn lstrlenW(lpString: *const u16) -> i32;
   pub fn GetModuleFileNameW(hModule: HMODULE, lpFilename: *mut u16, nSize: u32) -> u32;
   pub fn ExpandEnvironmentStringsW(lpSrc: *const u16, lpDst: *mut u16, nSize: u32) -> u32;
