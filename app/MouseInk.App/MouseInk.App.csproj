@@ -7,6 +7,11 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <RuntimeIdentifier Condition="'$(Platform)'=='arm64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)'=='x64'">win-x64</RuntimeIdentifier>
+    <PlatformTarget Condition="'$(Platform)'=='arm64'">arm64</PlatformTarget>
+    <PlatformTarget Condition="'$(Platform)'=='x64'">x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
     <EnableMsixTooling>false</EnableMsixTooling>

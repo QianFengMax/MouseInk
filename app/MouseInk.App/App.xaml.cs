@@ -11,16 +11,39 @@ public partial class App : Application
     [STAThread]
     static void Main()
     {
-        // self-contained 包内含 WinAppSDK 运行时；framework-dependent 时引导为必需（否则 XAML 崩溃 0xC000027B）
-        try { Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.Initialize(0x00020007); } catch { }
-        WinRT.ComWrappersSupport.InitializeComWrappers();
-        Application.Start(_ =>
+        var log = System.IO.Path.Combine(AppContext.BaseDirectory, "startup.log");
+        void L(string m) { try { System.IO.File.AppendAllText(log, DateTime.Now.ToString("HH:mm:ss.fff") + " " + m + "\r\n"); } catch { } }
+        L("main enter");
+        try
         {
-            var ctx = new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(
-                Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
-            SynchronizationContext.SetSynchronizationContext(ctx);
-            new App();
-        });
+            var selfContained = System.IO.File.Exists(
+                System.IO.Path.Combine(AppContext.BaseDirectory, "Microsoft.WindowsAppRuntime.dll"));
+            L("selfContained=" + selfContained);
+            // self-contained 已内含 WinAppSDK，再调用 Bootstrap 会与包内 DLL 冲突导致 native 崩溃
+            if (!selfContained)
+            {
+                L("bootstrap begin");
+                Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.Initialize(0x00020007);
+                L("bootstrap ok");
+            }
+        }
+        catch (Exception ex) { L("bootstrap FAILED: " + ex); }
+        try
+        {
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+            L("comwrappers ok");
+            Application.Start(_ =>
+            {
+                L("app start callback");
+                var ctx = new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(
+                    Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+                SynchronizationContext.SetSynchronizationContext(ctx);
+                L("ctx ok");
+                try { new App(); L("app created"); } catch (Exception ex) { L("app ctor FAILED: " + ex); }
+            });
+            L("app start returned");
+        }
+        catch (Exception ex) { L("start FAILED: " + ex); }
     }
     public static ConfigService Config { get; } = new();
     public static ActionService Actions { get; } = new();
