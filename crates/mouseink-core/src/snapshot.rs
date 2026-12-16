@@ -224,12 +224,12 @@ fn create_stick(hbm: w::HBITMAP, x: i32, y: i32) {
     if hwnd == 0 { delete_bitmap(hbm); return; }
     let st = Box::into_raw(Box::new(StickState { hbm, scale: 1.0 }));
     w::SetWindowLongW(hwnd, -21, st as isize as i32);
-    render_stick(hwnd, st.as_ref());
+    render_stick(hwnd, &*st);
   }
 }
 
-unsafe fn bitmap_width(h: w::HBITMAP) -> i32 { let mut b = w::BITMAP_INFO_DEFAULT; get_bitmap(h, &mut b); b.0 }
-unsafe fn bitmap_height(h: w::HBITMAP) -> i32 { let mut b = w::BITMAP_INFO_DEFAULT; get_bitmap(h, &mut b); b.1 }
+unsafe fn bitmap_width(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.0 }
+unsafe fn bitmap_height(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.1 }
 unsafe fn get_bitmap(h: w::HBITMAP, out: &mut (i32, i32)) {
   // 用 GetObjectW 取 BITMAP 结构（前 20 字节内是 宽/高）
   #[repr(C)] struct BITMAP { bmType: i32, bmWidth: i32, bmHeight: i32, bmWidthBytes: i32, bmPlanes: u16, bmBitsPixel: u16, bmBits: *mut core::ffi::c_void }

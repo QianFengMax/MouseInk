@@ -194,21 +194,23 @@ pub fn render_trace() {
 }
 
 fn draw_arrow(hdc: w::HDC, ax: i32, ay: i32, bx: i32, by: i32, width: i32, color: u32) {
-  let dx = (bx - ax) as f64; let dy = (by - ay) as f64;
-  let len = (dx*dx + dy*dy).sqrt();
-  if len < 1.0 { return; }
-  let ux = dx / len; let uy = dy / len;
-  let size = (6.0 * width as f64).max(10.0);
-  let px = -uy; let py = ux;
-  let tipx = bx as f64; let tipy = by as f64;
-  let p1 = (tipx - ux*size + px*size*0.6, tipy - uy*size + py*size*0.6);
-  let p2 = (tipx - ux*size - px*size*0.6, tipy - uy*size - py*size*0.6);
-  let pen = w::CreatePen(w::PS_SOLID, width, color);
-  let old = w::SelectObject(hdc, pen);
   unsafe {
-    w::MoveToEx(hdc, p1.0 as i32, p1.1 as i32, std::ptr::null_mut());
+    let dx = (bx - ax) as f64; let dy = (by - ay) as f64;
+    let len = (dx*dx + dy*dy).sqrt();
+    if len < 1.0 { return; }
+    let ux = dx / len; let uy = dy / len;
+    let size = (6.0 * width as f64).max(10.0);
+    let px = -uy; let py = ux;
+    let tipx = bx as f64; let tipy = by as f64;
+    let p1x = (tipx - ux*size + px*size*0.6) as i32;
+    let p1y = (tipy - uy*size + py*size*0.6) as i32;
+    let p2x = (tipx - ux*size - px*size*0.6) as i32;
+    let p2y = (tipy - uy*size - py*size*0.6) as i32;
+    let pen = w::CreatePen(w::PS_SOLID, width, color);
+    let old = w::SelectObject(hdc, pen);
+    w::MoveToEx(hdc, p1x, p1y, std::ptr::null_mut());
     w::LineTo(hdc, tipx as i32, tipy as i32);
-    w::MoveToEx(hdc, p2.0 as i32, p2.1 as i32, std::ptr::null_mut());
+    w::MoveToEx(hdc, p2x, p2y, std::ptr::null_mut());
     w::LineTo(hdc, tipx as i32, tipy as i32);
     w::SelectObject(hdc, old);
     w::DeleteObject(pen);

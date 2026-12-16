@@ -219,7 +219,6 @@ pub const WM_TIMER: u32 = 0x0113;
 pub const WM_NCHITTEST: u32 = 0x0084;
 pub const WM_NCRBUTTONUP: u32 = 0x00A5;
 pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
-pub const WM_NCLBUTTONDOWN: u32 = 0x00A1;
 pub const WS_OVERLAPPEDWINDOW: u32 = 0x00CF0000;
 pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WS_EX_TOPMOST: u32 = 0x00000008;
@@ -369,9 +368,8 @@ extern "system" {
   pub fn GetClassLongW(hWnd: HWND, nIndex: i32) -> u32;
   pub fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: u32) -> i32;
   pub fn RegisterWindowMessageW(lpString: *const u16) -> u32;
-  pub fn GetAsyncKeyState(vKey: i32) -> i16;
-  pub fn GetKeyState(nVirtKey: i32) -> i16;
   pub fn GetAncestor(hwnd: HWND, gaFlags: u32) -> HWND;
+  pub fn IsWindow(hWnd: HWND) -> i32;
   pub fn GetWindowDC(hWnd: HWND) -> HDC;
   pub fn ScreenToClient(hWnd: HWND, lpPoint: *mut POINT) -> i32;
   pub fn ClientToScreen(hWnd: HWND, lpPoint: *mut POINT) -> i32;
@@ -384,7 +382,6 @@ extern "system" {
   pub fn IsIconic(hWnd: HWND) -> i32;
   pub fn SetWindowTextW(hWnd: HWND, lpString: *const u16) -> i32;
   pub fn GetKeyNameTextW(lParam: i32, lpString: *mut u16, cchSize: i32) -> i32;
-  pub fn MapVirtualKeyW(uCode: u32, uMapType: u32) -> u32;
   pub fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut c_void, fWinIni: u32) -> i32;
   pub fn WindowFromPoint(Point: POINT) -> HWND;
   pub fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
