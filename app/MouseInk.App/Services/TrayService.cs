@@ -17,7 +17,7 @@ public sealed class TrayService : IDisposable
 
     private IntPtr _hwnd;
     private IntPtr _icon;
-    private readonly WndProcDelegate _wndProc;
+    private WndProcDelegate _wndProc = null!;
     private const string ClassName = "MouseInkTrayClass";
     private const int ID_OPEN = 1001, ID_PAUSE = 1002, ID_RELOAD = 1003, ID_AUTOSTART = 1004, ID_EXIT = 1005;
     private bool _shown;

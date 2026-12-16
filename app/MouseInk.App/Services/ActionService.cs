@@ -18,7 +18,7 @@ public sealed class ActionService
             internalCmd: HandleInternal,
             capture: HandleCapture,
             error: (code, msg) => System.Diagnostics.Debug.WriteLine($"[core:{code}] {msg}"));
-        System.Threading.Tasks.Task.Run(() => CoreApi.Start());
+        System.Threading.Tasks.Task.Run(() => CoreApi.mi_start());
     }
 
     public void Execute(JsonArray actions) => CoreApi.ExecuteAction(actions.ToJsonString());
