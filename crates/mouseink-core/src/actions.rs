@@ -32,7 +32,7 @@ pub fn execute_one(cfg: &Config, action: &serde_json::Value, gp: &[w::POINT]) ->
     "sendkeys" => { send_keys(&arg(1)); ActionResult::Ok }
     "sendkeydown" => { key_down(&arg(1), false); ActionResult::Ok }
     "sendkeyup" => { key_up(&arg(1), false); ActionResult::Ok }
-    "activate" => { if let Some(h) = target_hwnd(gp) { w::SetForegroundWindow(h); } ActionResult::Ok }
+    "activate" => { if let Some(h) = target_hwnd(gp) { unsafe { w::SetForegroundWindow(h); } } ActionResult::Ok }
     "sendclick" => { send_click(&arg(1)); ActionResult::Ok }
     "mousemove" => { mouse_move(&arg(1), &arg(2), gp); ActionResult::Ok }
     "setclipboard" => { set_clipboard(&expand(cfg, &arg(1))); ActionResult::Ok }
@@ -44,9 +44,9 @@ pub fn execute_one(cfg: &Config, action: &serde_json::Value, gp: &[w::POINT]) ->
     "explorer" => { explorer(&arg(1), &arg(2)); ActionResult::Ok },
     "setbrightness" => { brightness(&arg(1)); ActionResult::Ok }
     "postmessage" => {
-      let h = target_hwnd(gp).unwrap_or(w::GetForegroundWindow());
+      let h = target_hwnd(gp).unwrap_or_else(|| unsafe { w::GetForegroundWindow() });
       let to_u = |s: &str| s.parse::<usize>().unwrap_or(0);
-      w::PostMessageW(h, to_u(&arg(1)) as u32, to_u(&arg(2)), to_u(&arg(3)) as isize);
+      unsafe { w::PostMessageW(h, to_u(&arg(1)) as u32, to_u(&arg(2)), to_u(&arg(3)) as isize); }
       ActionResult::Ok
     }
     "regset" => { reg_set(&arg(1), &arg(2), &arg(3)); ActionResult::Ok }
