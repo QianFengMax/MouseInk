@@ -21,7 +21,6 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
   <ItemGroup>
-    <Manifest Include="app.manifest" />
     <None Update="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets\AppIcon.ico" LogicalName="MouseInk.App.Assets.AppIcon.ico" />
   </ItemGroup>
