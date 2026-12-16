@@ -5,8 +5,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
-    Title="MouseInk 设置" Width="1060" Height="720"
-    MinWidth="820" MinHeight="560">
+    Title="MouseInk 设置">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

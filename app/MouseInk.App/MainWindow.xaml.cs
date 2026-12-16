@@ -1,3 +1,4 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MouseInk.App.Native;
@@ -13,6 +14,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         VersionText.Text = "核心 " + CoreApi.Version;
         ExtendsContentIntoTitleBar = false;
+        // WinUI3 的 Window XAML 不支持 Width/Height/MinWidth/MinHeight，需用 AppWindow
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1060, 720));
     }
 
     public void BringToFront()
