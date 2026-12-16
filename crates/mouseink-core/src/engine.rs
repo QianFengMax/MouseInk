@@ -10,7 +10,7 @@ static HOOK: AtomicIsize = AtomicIsize::new(0);
 static TRACE_HWND: AtomicIsize = AtomicIsize::new(0);
 static HOOK_THREAD_ID: AtomicI32 = AtomicI32::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static TRACE: Mutex<TraceState> = Mutex::new(TraceState::new());
+static TRACE: std::sync::LazyLock<Mutex<TraceState>> = std::sync::LazyLock::new(|| Mutex::new(TraceState::new()));
 
 #[derive(Clone)]
 struct TraceState {
@@ -86,7 +86,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) ->
         let mut st = TRACE.lock().unwrap();
         st.active = true; st.started = std::time::Instant::now();
         st.points.clear(); st.points.push(m.pt); st.moving = false;
-        if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_started) { cb(); }
+        if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_started) { unsafe { cb(); } }
       }
       w::WM_MOUSEMOVE => {
         let mut st = TRACE.lock().unwrap();
@@ -99,7 +99,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) ->
         }
         if st.moving && st.started.elapsed().as_millis() > timeout as u128 {
           st.active = false; st.points.clear();
-          if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { cb(); }
+          if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { unsafe { cb(); } }
         } else { show_trace(&st); }
       }
       w::WM_MOUSEWHEEL if wheel_switch => {
@@ -123,7 +123,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) ->
             let pts: Vec<MiPoint> = snapshot.points.iter().map(|p| MiPoint { x: p.x, y: p.y }).collect();
             let rec = recognizer::recognize(&pts, sensitive);
             if rec.sign.is_empty() {
-              if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { cb(); }
+              if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { unsafe { cb(); } }
             } else {
               let cfg_snapshot = cfg().clone();
               resolve_and_execute(&cfg_snapshot, &rec.sign, &snapshot.points);
@@ -154,7 +154,7 @@ fn resolve_and_execute(c: &Config, sign: &str, points: &[w::POINT]) {
   if let Some(a) = found { execute_json_with(c, &a, points); }
   if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_recognized) {
     let s = CString::new(sign).unwrap_or_default();
-    cb(s.as_ptr(), s.as_ptr());
+    unsafe { cb(s.as_ptr(), s.as_ptr()); }
   }
 }
 
@@ -168,13 +168,13 @@ fn execute_json_with(c: &Config, v: &Value, points: &[w::POINT]) {
   for res in actions::execute_batch(c, &arr, points) {
     match res {
       actions::ActionResult::Internal(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_internal) {
-        let cs = CString::new(s).unwrap_or_default(); cb(cs.as_ptr());
+        let cs = CString::new(s).unwrap_or_default(); unsafe { cb(cs.as_ptr()); }
       },
       actions::ActionResult::Capture(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_capture) {
-        let cs = CString::new(s).unwrap_or_default(); cb(cs.as_ptr());
+        let cs = CString::new(s).unwrap_or_default(); unsafe { cb(cs.as_ptr()); }
       },
       actions::ActionResult::Error(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_error) {
-        let cs = CString::new(s.clone()).unwrap_or_default(); cb(2, cs.as_ptr());
+        let cs = CString::new(s.clone()).unwrap_or_default(); unsafe { cb(2, cs.as_ptr()); }
       },
       _ => {}
     }

@@ -3,7 +3,7 @@ use crate::ffi::MiPoint;
 
 const N: usize = 64;
 const SQUARE: f64 = 250.0;
-const HALF_DIAGONAL: f64 = SQUARE / 2.0 * 2.0_f64.sqrt();
+const HALF_DIAGONAL: f64 = 176.77669529663687; // 125.0 * sqrt(2)
 
 pub struct Recognition { pub sign: String, pub confidence: f64 }
 impl Recognition {

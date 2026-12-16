@@ -70,8 +70,9 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
   let slice = std::slice::from_raw_parts(pts, len as usize);
   let rec = crate::recognizer::recognize(slice, sensitive);
   // into_raw 使 CString 永久存活，指针在 C# 读取前保持有效；调用方用 mi_free_recognition 释放外壳
+  let name_str = rec.name();
   let sign = CString::new(rec.sign).unwrap_or_default().into_raw();
-  let name = CString::new(rec.name()).unwrap_or_default().into_raw();
+  let name = CString::new(name_str).unwrap_or_default().into_raw();
   Box::into_raw(Box::new(MiRecognition {
     sign: sign as *const c_char, name: name as *const c_char, confidence: rec.confidence as f32,
   }))

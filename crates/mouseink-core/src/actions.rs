@@ -41,7 +41,7 @@ pub fn execute_one(cfg: &Config, action: &serde_json::Value, gp: &[w::POINT]) ->
     "screenshot" | "snapshot" | "getclipboard" | "screenshot_hq" | "screenshot hq" => {
       ActionResult::Capture(serde_json::to_string(&arr.iter().skip(1).collect::<Vec<_>>()).unwrap_or_default())
     }
-    "explorer" => explorer(&arg(1), &arg(2)),
+    "explorer" => { explorer(&arg(1), &arg(2)); ActionResult::Ok },
     "setbrightness" => { brightness(&arg(1)); ActionResult::Ok }
     "postmessage" => {
       let h = target_hwnd(gp).unwrap_or(w::GetForegroundWindow());
