@@ -23,6 +23,17 @@ const TIMER_CAPS_HIDE: usize = 9003;
 const TIMER_IME_FOLLOW: usize = 9010;
 const TIMER_CAPS_FOLLOW: usize = 9011;
 
+fn log_osd(msg: &str) {
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      use std::io::Write;
+      if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core.log")) {
+        let _ = writeln!(f, "OSD {}", msg);
+      }
+    }
+  }
+}
+
 fn rgb_parts(hex: &str) -> (u8, u8, u8) {
   let h = hex.trim_start_matches('#');
   if h.len() != 6 { return (228, 117, 66); }
@@ -143,6 +154,7 @@ fn pseudo_rand() -> u32 {
 
 pub fn render_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
+  log_osd("render_trace called");
   if hwnd == 0 { return; }
   let (points, active) = {
     // 复用 engine 内部状态：通过公开接口取

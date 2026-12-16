@@ -540,6 +540,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
         st.points.clear(); st.points.push(pt);
         drop(st);
         crate::osd::reset_gesture_color();
+        log_start("mouse: RBUTTONDOWN start");
         return 1;
       }
     } else if msg == w::WM_MOUSEMOVE {
@@ -559,6 +560,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
           if need_push { st.points.push(pt); }
           if !st.trace_render_pending {
             st.trace_render_pending = true;
+          log_start(&format!("mouse: pts={} post render", st.points.len()));
             let hwnd = MAIN_HWND.load(Ordering::SeqCst);
             if hwnd != 0 { w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0); }
           }
@@ -592,6 +594,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
         }
         if active {
           STATE.lock().unwrap().gesture_active = false;
+          log_start(&format!("mouse: RBUTTONUP active pts={}", points.len()));
           let idle = now_ms().saturating_sub(last_move);
           if timeout == 0 || idle <= timeout {
             record_gesture_geometry(&points);
