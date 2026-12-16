@@ -423,7 +423,11 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
   let m = &*(lp as *const w::MSLLHOOKSTRUCT);
   let msg = wp as u32;
   let (injecting, paused) = { let st = STATE.lock().unwrap(); (st.injecting_rbutton, is_paused()) };
-  if injecting || (m.flags & w::LLMHF_INJECTED) != 0 { return w::CallNextHookEx(hook, code, wp, lp); }
+  // 注入事件默认过滤（原版行为）。设 MI_ALLOW_INJECTED=1 可放行以便自测。
+  let allow_injected = std::env::var("MI_ALLOW_INJECTED").map(|v| v == "1").unwrap_or(false);
+  if injecting || ((m.flags & w::LLMHF_INJECTED) != 0 && !allow_injected) {
+    return w::CallNextHookEx(hook, code, wp, lp);
+  }
   if paused { return w::CallNextHookEx(hook, code, wp, lp); }
 
   let (gs_open, wheel_switch, start_dist, timeout) = with_config(|c| {
