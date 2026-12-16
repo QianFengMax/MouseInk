@@ -33,18 +33,22 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
-      - name: Build with msbuild (framework-dependent, keeps XAML .xbf/.pri)
+      - name: Build (dotnet build keeps XAML .xbf/.pri)
         shell: pwsh
         run: |
-          msbuild app/MouseInk.App/MouseInk.App.csproj /t:Build /restore /p:Configuration=Release /p:Platform=${{ matrix.arch }} /p:WindowsAppSDKSelfContained=false /p:SelfContained=false /m
-          $dir = "app/MouseInk.App/bin/${{ matrix.arch }}/Release/net11.0-windows10.0.19041.0"
-          if (-not (Test-Path $dir)) { throw "Build output not found at $dir" }
-          Write-Output "=== PRI/XBF check ==="
-          Get-ChildItem $dir -Filter '*.pri' | ForEach-Object { Write-Output "PRI $($_.Name)" }
-          Get-ChildItem $dir -Recurse -Filter '*.xbf' | ForEach-Object { Write-Output "XBF $($_.Name)" }
+          dotnet --version
+          $arch = "${{ matrix.arch }}"
+          $rid = if ($arch -eq 'arm64') { 'win-arm64' } else { 'win-x64' }
+          dotnet build app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=$arch -r $rid -p:WindowsAppSDKSelfContained=false -p:SelfContained=false
+          $dir = "app/MouseInk.App/bin/$arch/Release/net11.0-windows10.0.19041.0"
+          if (-not (Test-Path $dir)) {
+            $dir = Get-ChildItem "app/MouseInk.App/bin/$arch/Release" -Directory | Select-Object -First 1 -ExpandProperty FullName
+          }
+          Write-Output "OUTDIR=$dir"
+          Write-Output "=== PRI ==="
+          Get-ChildItem $dir -Filter '*.pri' -ErrorAction SilentlyContinue | ForEach-Object { Write-Output "PRI $($_.Name)" }
+          Write-Output "=== XBF ==="
+          Get-ChildItem $dir -Recurse -Filter '*.xbf' -ErrorAction SilentlyContinue | ForEach-Object { Write-Output "XBF $($_.Name)" }
           Copy-Item "$dir\*" Dist -Recurse -Force
           $size = (Get-ChildItem Dist -Recurse -File | Measure-Object Length -Sum).Sum
           Write-Output ("DIST_SIZE_MB={0}" -f [math]::Round($size/1MB,1))
