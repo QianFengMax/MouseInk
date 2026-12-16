@@ -124,9 +124,13 @@ pub fn execute_deferred() {
 
 pub fn execute_json(v: Value, target: w::HWND) {
   let c = cfg().clone();
-  let list = v.as_array().cloned().unwrap_or_else(|| vec![v]);
+  log_start(&format!("exec: target={target} json={v}"));
+  let list = match v.as_array() {
+    Some(a) => a.clone(),
+    None => vec![v],
+  };
   let (pts, rect, has_rect) = { let st = STATE.lock().unwrap(); (st.points.clone(), st.rect, st.has_rect) };
-  log_start(&format!("exec: {} actions target={target} json={}", list.len(), v));
+  log_start(&format!("exec: {} actions", list.len()));
   actions::execute_list(&c, &list, target, &pts, rect, has_rect);
   log_start("exec: done");
 }
