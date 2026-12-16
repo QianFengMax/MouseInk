@@ -1,0 +1,109 @@
+name: rea-analyze
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/rea-analyze.yml"
+      - ".github/ghidra_scripts/**"
+
+jobs:
+  analyze:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download MouseInc.exe sample
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Sample | Out-Null
+          $srcs = @(
+            'https://raw.githubusercontent.com/QingjiaTsang/mouseInc/master/MouseInc.exe',
+            'https://raw.githubusercontent.com/ravenelta/mouseInc-release/master/MouseInc.exe'
+          )
+          foreach ($s in $srcs) {
+            try {
+              Invoke-WebRequest -Uri $s -OutFile Sample/MouseInc.exe -TimeoutSec 120 -UseBasicParsing
+              if ((Get-Item Sample/MouseInc.exe).Length -gt 500000) { break }
+            } catch { Write-Host "failed: $s" }
+          }
+          $f = Get-Item Sample/MouseInc.exe
+          Write-Output "SAMPLE_BYTES=$($f.Length)"
+          Write-Output "SAMPLE_SHA256=$((Get-FileHash Sample/MouseInc.exe -Algorithm SHA256).Hash.ToLower())"
+          Write-Output "SAMPLE_VERSION=$($f.VersionInfo.FileVersion)"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Ghidra 12.2
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip'
+          Invoke-WebRequest -Uri $url -OutFile ghidra.zip -TimeoutSec 1800
+          Expand-Archive ghidra.zip -DestinationPath C:\Tools -Force
+          $g = (Get-ChildItem C:\Tools -Directory -Filter 'ghidra_*' | Select-Object -First 1).FullName
+          Write-Output "GHIDRA=$g"
+          "GHIDRA_INSTALL_DIR=$g" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Output "GHIDRA_INSTALL_DIR=$g" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-ChildItem "$g\Ghidra\Features\Decompiler\os" -Directory | Select-Object -ExpandProperty Name
+
+      - name: Extract embedded resources (DEFAULT.json, PNG, WAVE, ICON)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path Out | Out-Null
+          # 用 Python + pefile 精确提取资源（比手工偏移可靠）
+          python -m pip install --quiet pefile
+          @'
+import pefile, json, hashlib, os, sys
+pe = pefile.PE("Sample/MouseInc.exe", fast_load=True)
+pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+meta = []
+for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+    tname = str(entry.name) if entry.name else pefile.RESOURCE_TYPE.get(entry.struct.Id, entry.struct.Id)
+    for e2 in entry.directory.entries:
+        nname = str(e2.name) if e2.name else e2.struct.Id
+        for e3 in e2.directory.entries:
+            lang = e3.struct.Id
+            d = e3.data.struct
+            data = pe.get_data(d.OffsetToData, d.Size)
+            safe_t = str(tname).replace(" ", "_").replace("/", "_")
+            safe_n = str(nname).replace(" ", "_").replace("/", "_")
+            fn = f"Out/{safe_t}__{safe_n}__{lang}.bin"
+            with open(fn, "wb") as fh: fh.write(data)
+            meta.append({"type": tname, "name": nname, "lang": lang,
+                         "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                         "file": os.path.basename(fn)})
+            print(f"RES {tname}/{nname} lang={lang} size={len(data)}")
+with open("Out/resources.json", "w", encoding="utf-8") as fh:
+    json.dump(meta, fh, ensure_ascii=False, indent=2)
+'@ | Out-File -FilePath extract_res.py -Encoding utf8
+          python extract_res.py
+          Get-ChildItem Out | Select-Object Name,Length | Format-Table -AutoSize
+
+      - name: Ghidra full decompile (all functions + strings)
+        shell: pwsh
+        run: |
+          $g = $env:GHIDRA_INSTALL_DIR
+          $scriptDir = (Resolve-Path ".github/ghidra_scripts").Path
+          $proj = (Resolve-Path ".").Path + "\ghidraproj"
+          New-Item -ItemType Directory -Force -Path $proj | Out-Null
+          $exportDir = (Resolve-Path "Out").Path
+          $env:EXPORT_DIR = $exportDir
+          & "$g\support\analyzeHeadless.bat" $proj MouseIncProj `
+            -import (Resolve-Path "Sample/MouseInc.exe").Path `
+            -scriptPath $scriptDir `
+            -postScript ExportAllDecompiled.java `
+            -deleteProject `
+            -analysisTimeoutPerFile 3600 2>&1 | Tee-Object -FilePath Out/ghidra.log | Select-Object -Last 40
+          Get-ChildItem Out | Select-Object Name,Length | Format-Table -AutoSize
+
+      - name: Upload analysis artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MouseInc-REA-analysis
+          path: Out/
+          if-no-files-found: error
