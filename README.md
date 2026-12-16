@@ -15,7 +15,7 @@ FFI 契约见 `docs/FFI.md`。
 
 ## 阶段
 
-- **阶段 1**：工程骨架 + 配置解析 + 鼠标钩子 + 手势识别 + 轨迹绘制 + 动作分发框架 + SendKeys/Execute/Window/Clipboard/Algorithm 子集 + 设置界面
+- **阶段 1 ✅ 已编译通过**：工程骨架 + 配置解析 + 鼠标钩子 + 手势识别 + 轨迹绘制 + 动作分发框架 + SendKeys/Execute/Window/Clipboard/Algorithm 子集 + 设置界面。GitHub Actions x64/arm64 双架构均成功产出 DLL 与 exe。
 - **阶段 2**：截图/HQ 截图/贴图/画中画/OCR、边缘滚动、触发角、复制增强、按键回显
 - **阶段 3**：可视化手势编辑器、多语言、逐项行为对齐
 
