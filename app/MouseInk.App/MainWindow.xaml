@@ -2,41 +2,75 @@
     x:Class="MouseInk.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="MouseInk 设置">
+    Title="MouseInc">
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-        <Border Grid.Row="0" Height="48" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
-                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
-            <Grid Margin="20,0">
-                <TextBlock Text="MouseInk" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock x:Name="VersionText" HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-            </Grid>
-        </Border>
-        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed"
-                        PaneDisplayMode="Left" SelectionChanged="Nav_SelectionChanged"
-                        IsSettingsVisible="False" Loaded="Nav_Loaded">
+        <NavigationView x:Name="Nav"
+                        IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
+                        PaneDisplayMode="Left"
+                        OpenPaneLength="200"
+                        CompactPaneLength="48"
+                        IsPaneToggleButtonVisible="True"
+                        SelectionChanged="Nav_SelectionChanged"
+                        Loaded="Nav_Loaded">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="常规" Tag="General">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon>
+                <NavigationViewItem x:Name="ItemQuickSwitch" Tag="QuickSwitch">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE945;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="鼠标手势" Tag="Gesture">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE96E;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="按键回显" Tag="Keycast">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE974;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem Content="排除列表" Tag="Exclude">
+                <NavigationViewItem x:Name="ItemExclude" Tag="Exclude">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7BA;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="关于" Tag="About">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE897;"/></NavigationViewItem.Icon>
+                <NavigationViewItem x:Name="ItemGesture" Tag="GestureMenu">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE96E;"/></NavigationViewItem.Icon>
+                    <NavigationViewItem.MenuItems>
+                        <NavigationViewItem x:Name="ItemGestureSettings" Tag="GestureSettings">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE790;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemGestureList" Tag="GestureList">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A0;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemMatchGlobal" Tag="MatchGlobal">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B7;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemMatchCustom" Tag="MatchCustom">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8D4;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemCustomMatch" Tag="CustomMatch">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9F5;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemDemo" Tag="Demo">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D9;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                    </NavigationViewItem.MenuItems>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="ItemOther" Tag="OtherMenu">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon>
+                    <NavigationViewItem.MenuItems>
+                        <NavigationViewItem x:Name="ItemEdge" Tag="Edge">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F6;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemCorner" Tag="Corner">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F6;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemCopyMenu" Tag="CopyMenu">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8C8;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemHotkey" Tag="Hotkey">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE92E;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemKeycast" Tag="Keycast">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE974;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemI18n" Tag="I18n">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8C1;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                        <NavigationViewItem x:Name="ItemVersion" Tag="Version">
+                            <NavigationViewItem.Icon><FontIcon Glyph="&#xE946;"/></NavigationViewItem.Icon>
+                        </NavigationViewItem>
+                    </NavigationViewItem.MenuItems>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
-            <Frame x:Name="ContentFrame" Padding="24,18,24,18"/>
+            <Frame x:Name="ContentFrame"/>
         </NavigationView>
     </Grid>
 </Window>

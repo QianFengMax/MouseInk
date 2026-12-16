@@ -12,3 +12,6 @@ target/
 *.lib
 /Dist/
 *.zip
+Install/
+_artifacts/
+_rea_tmp/
