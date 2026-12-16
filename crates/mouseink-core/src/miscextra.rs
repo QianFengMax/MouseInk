@@ -52,11 +52,14 @@ pub fn try_quick_jump(dlg: w::HWND) {
     // 定位编辑框：GetDlgItem(1148) 或 ComboBoxEx32→ComboBox→Edit
     let mut edit = w::GetDlgItem(dlg, 1148);
     if edit == 0 {
-      let combo_ex = w::FindWindowExW(dlg, 0, w::wide("ComboBoxEx32").as_ptr(), std::ptr::null());
+      let comboex_cls = w::wide("ComboBoxEx32");
+      let combo_ex = w::FindWindowExW(dlg, 0, comboex_cls.as_ptr(), std::ptr::null());
       if combo_ex != 0 {
-        let combo = w::FindWindowExW(combo_ex, 0, w::wide("ComboBox").as_ptr(), std::ptr::null());
+        let combo_cls = w::wide("ComboBox");
+        let combo = w::FindWindowExW(combo_ex, 0, combo_cls.as_ptr(), std::ptr::null());
         if combo != 0 {
-          edit = w::FindWindowExW(combo, 0, w::wide("Edit").as_ptr(), std::ptr::null());
+          let edit_cls = w::wide("Edit");
+          edit = w::FindWindowExW(combo, 0, edit_cls.as_ptr(), std::ptr::null());
         }
         if edit == 0 { edit = combo_ex; }
       }
@@ -90,7 +93,8 @@ unsafe fn find_top_explorer_folder() -> Option<String> {
     let cname = String::from_utf16_lossy(&cls[..n]);
     if cname != "CabinetWClass" && cname != "ExploreWClass" { return 1; }
     // 找 ToolbarWindow32
-    let tb = w::FindWindowExW(h, 0, w::wide("ToolbarWindow32").as_ptr(), std::ptr::null());
+    let tb_cls = w::wide("ToolbarWindow32");
+    let tb = w::FindWindowExW(h, 0, tb_cls.as_ptr(), std::ptr::null());
     if tb == 0 { return 1; }
     let mut buf = [0u16; 1024];
     let len = w::SendMessageW(tb, 0x000D /*WM_GETTEXT*/, 1024, buf.as_mut_ptr() as isize);

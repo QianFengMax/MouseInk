@@ -183,6 +183,7 @@ pub fn start() -> Result<(), ()> {
 }
 
 /// 取本模块（DLL）句柄，供低层钩子使用
+pub fn module_handle_pub() -> w::HINSTANCE { module_handle() }
 fn module_handle() -> w::HINSTANCE {
   unsafe {
     // 用一个本模块内的函数地址反查模块
@@ -216,17 +217,51 @@ fn create_main_window() -> w::HWND {
     crate::engine::main_wndproc(h, msg, wp, lp)
   }
   unsafe {
-    let cls = w::wide("MouseIncMainHiddenWnd");
+    // 注意：所有 wide() 必须绑定到具名变量，否则临时 Vec 立即释放 → 悬垂指针
+    let cls_name = w::wide("MouseIncMainHiddenWnd");
+    let win_title = w::wide("MouseInc");
+    let hinst = module_handle();
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
-      style: 0, lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0,
-      hInstance: w::GetModuleHandleW(std::ptr::null()),
-      hIcon: 0, hCursor: 0, hbrBackground: 0, lpszMenuName: std::ptr::null(),
-      lpszClassName: cls.as_ptr(), hIconSm: 0,
+      style: 0,
+      lpfnWndProc: Some(wndproc),
+      cbClsExtra: 0,
+      cbWndExtra: 0,
+      hInstance: hinst,
+      hIcon: 0,
+      hCursor: 0,
+      hbrBackground: 0,
+      lpszMenuName: std::ptr::null(),
+      lpszClassName: cls_name.as_ptr(),
+      hIconSm: 0,
     };
-    w::RegisterClassExW(&wc);
-    w::CreateWindowExW(0, w::wide("MouseIncMainHiddenWnd").as_ptr(), w::wide("MouseInc").as_ptr(),
-      w::WS_OVERLAPPEDWINDOW, 0, 0, 0, 0, 0, 0, w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut())
+    let atom = w::RegisterClassExW(&wc);
+    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={}", w::GetLastError()));
+    // 已注册（atom=0 且 ERROR_CLASS_ALREADY_EXISTS=1410）也继续
+    let hwnd = w::CreateWindowExW(
+      0,
+      cls_name.as_ptr(),
+      win_title.as_ptr(),
+      w::WS_OVERLAPPEDWINDOW,
+      0, 0, 0, 0,
+      0, 0,
+      hinst,
+      std::ptr::null_mut(),
+    );
+    log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={}", w::GetLastError()));
+    hwnd
+  }
+}
+
+/// 启动期诊断日志
+fn log_start(msg: &str) {
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      use std::io::Write;
+      if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core.log")) {
+        let _ = writeln!(f, "{} {}", now_ms(), msg);
+      }
+    }
   }
 }
 

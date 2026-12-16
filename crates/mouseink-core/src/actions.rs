@@ -476,13 +476,15 @@ fn explorer(cfg: &Config, op: &str, arg: &str, root: w::HWND) {
       }
       "turnoffmonitor" => { w::SendMessageW(0xFFFF, w::WM_SYSCOMMAND, w::SC_MONITORPOWER, 2); }
       "toggledesktopicons" => {
-        let progman = w::FindWindowW(w::wide("Progman").as_ptr(), std::ptr::null());
-        let mut def = w::FindWindowExW(progman, 0, w::wide("SHELLDLL_DefView").as_ptr(), std::ptr::null());
+        let progman_cls = w::wide("Progman");
+        let progman = w::FindWindowW(progman_cls.as_ptr(), std::ptr::null());
+        let defview_cls = w::wide("SHELLDLL_DefView");
+        let mut def = w::FindWindowExW(progman, 0, defview_cls.as_ptr(), std::ptr::null());
         if def == 0 {
           let mut found: Vec<w::HWND> = Vec::new();
           unsafe extern "system" fn cb(h: w::HWND, lp: isize) -> i32 {
             let out = &mut *(lp as *mut Vec<w::HWND>);
-            let d = w::FindWindowExW(h, 0, w::wide("SHELLDLL_DefView").as_ptr(), std::ptr::null());
+            let d = w::FindWindowExW(h, 0, defview_cls.as_ptr(), std::ptr::null());
             if d != 0 { out.push(d); }
             1
           }

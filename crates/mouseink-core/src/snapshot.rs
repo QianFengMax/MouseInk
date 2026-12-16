@@ -109,8 +109,9 @@ fn select_region() -> Option<w::RECT> {
       lpszMenuName: std::ptr::null(), lpszClassName: cls.as_ptr(), hIconSm: 0,
     };
     w::RegisterClassExW(&wc);
-    let hwnd = w::CreateWindowExW(w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW, cls.as_ptr(), w::wide("").as_ptr(),
-      w::WS_POPUP | w::WS_VISIBLE, vx, vy, vw, vh, 0, 0, w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut());
+    let empty_title = w::wide("");
+    let hwnd = w::CreateWindowExW(w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW, cls.as_ptr(), empty_title.as_ptr(),
+      w::WS_POPUP | w::WS_VISIBLE, vx, vy, vw, vh, 0, 0, crate::engine::module_handle_pub(), std::ptr::null_mut());
     if hwnd == 0 { w::DeleteObject(screen_bmp); return None; }
     *SEL.lock().unwrap() = Some(Box::new(SelectState {
       start: w::POINT { x: 0, y: 0 }, end: w::POINT { x: 0, y: 0 }, dragging: false, accepted: false, screen_bmp
@@ -218,9 +219,10 @@ fn create_stick(hbm: w::HBITMAP, x: i32, y: i32) {
     };
     w::RegisterClassExW(&wc);
     let hwnd = w::CreateWindowExW(w::WS_EX_LAYERED | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW,
-      cls.as_ptr(), w::wide("").as_ptr(), w::WS_POPUP | w::WS_VISIBLE,
+      let empty_title = w::wide("");
+      cls.as_ptr(), empty_title.as_ptr(), w::WS_POPUP | w::WS_VISIBLE,
       x - SHADOW_MARGIN, y - SHADOW_MARGIN, wd + SHADOW_MARGIN*2, ht + SHADOW_MARGIN*2,
-      0, 0, w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut());
+      0, 0, crate::engine::module_handle_pub(), std::ptr::null_mut());
     if hwnd == 0 { delete_bitmap(hbm); return; }
     let st = Box::into_raw(Box::new(StickState { hbm, scale: 1.0 }));
     w::SetWindowLongW(hwnd, -21, st as isize as i32);
@@ -324,9 +326,10 @@ fn create_pip(rc: w::RECT) {
     };
     w::RegisterClassExW(&wc);
     let wd = rc.right - rc.left; let ht = rc.bottom - rc.top;
-    let hwnd = w::CreateWindowExW(w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW, cls.as_ptr(), w::wide("").as_ptr(),
+    let empty_title = w::wide("");
+    let hwnd = w::CreateWindowExW(w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW, cls.as_ptr(), empty_title.as_ptr(),
       w::WS_POPUP | w::WS_VISIBLE, rc.left, rc.top, wd, ht, 0, 0,
-      w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut());
+      crate::engine::module_handle_pub(), std::ptr::null_mut());
     if hwnd == 0 { return; }
     let mut thumb: isize = 0;
     if w::DwmRegisterThumbnail(hwnd, src, &mut thumb) != 0 { w::DestroyWindow(hwnd); return; }

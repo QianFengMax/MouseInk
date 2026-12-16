@@ -100,19 +100,22 @@ fn free_surface(s: Surface) {
 fn create_layer(cls: &str, x: i32, y: i32, wd: i32, ht: i32,
                 proc_: unsafe extern "system" fn(w::HWND, u32, usize, isize) -> isize) -> w::HWND {
   unsafe {
-    let c = w::wide(cls);
+    // 全部 wide() 绑定到具名变量，避免临时 Vec 释放后成为悬垂指针
+    let cls_w = w::wide(cls);
+    let title_w = w::wide(cls);
+    let hinst = crate::engine::module_handle_pub();
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
       style: 0, lpfnWndProc: Some(proc_), cbClsExtra: 0, cbWndExtra: 0,
-      hInstance: w::GetModuleHandleW(std::ptr::null()),
+      hInstance: hinst,
       hIcon: 0, hCursor: 0, hbrBackground: 0, lpszMenuName: std::ptr::null(),
-      lpszClassName: c.as_ptr(), hIconSm: 0,
+      lpszClassName: cls_w.as_ptr(), hIconSm: 0,
     };
     w::RegisterClassExW(&wc);
     w::CreateWindowExW(
       w::WS_EX_LAYERED | w::WS_EX_TRANSPARENT | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW | w::WS_EX_NOACTIVATE,
-      c.as_ptr(), w::wide(cls).as_ptr(), w::WS_POPUP, x, y, wd, ht, 0, 0,
-      w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut())
+      cls_w.as_ptr(), title_w.as_ptr(), w::WS_POPUP, x, y, wd, ht, 0, 0,
+      hinst, std::ptr::null_mut())
   }
 }
 
