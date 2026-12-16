@@ -615,9 +615,11 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
               let gestures = with_config(|c| c.raw.get("Gestures").cloned().unwrap_or(Value::Array(vec![])))
                 .unwrap_or(Value::Array(vec![]));
               let rec = recognizer::recognize_with_templates(&mi_pts, sens, sd, &gestures);
+              log_start(&format!("mouse: recognize sign={:?} conf={:.2}", rec.sign, rec.confidence));
               if !rec.sign.is_empty() {
                 let exe = window_exe_name(target);
                 if let Some(rule) = crate::matchrule::find(&rec.sign, &exe) { queue_actions(rule, target); }
+                log_start(&format!("mouse: rule found for {} in {}", rec.sign, exe));
               }
             }
           }
