@@ -13,7 +13,7 @@
         </Grid.RowDefinitions>
         <Border Grid.Row="0" Height="48" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
-            <Grid Padding="20,0">
+            <Grid Margin="20,0">
                 <TextBlock Text="MouseInk" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <TextBlock x:Name="VersionText" HorizontalAlignment="Right" VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
@@ -23,9 +23,7 @@
                         PaneDisplayMode="Left" SelectionChanged="Nav_SelectionChanged"
                         IsSettingsVisible="False" Loaded="Nav_Loaded">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="常规" Tag="General">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem Content="常规" Tag="General" Icon="Setting"/>
                 <NavigationViewItem Content="鼠标手势" Tag="Gesture">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE96E;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -53,9 +51,7 @@
                 <NavigationViewItem Content="排除列表" Tag="Exclude">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7BA;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="关于" Tag="About">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE897;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
+                <NavigationViewItem Content="关于" Tag="About" Icon="Help"/>
             </NavigationView.MenuItems>
             <Frame x:Name="ContentFrame" Padding="24,18,24,18"/>
         </NavigationView>
