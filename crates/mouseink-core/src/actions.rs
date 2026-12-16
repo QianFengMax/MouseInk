@@ -484,7 +484,8 @@ fn explorer(cfg: &Config, op: &str, arg: &str, root: w::HWND) {
           let mut found: Vec<w::HWND> = Vec::new();
           unsafe extern "system" fn cb(h: w::HWND, lp: isize) -> i32 {
             let out = &mut *(lp as *mut Vec<w::HWND>);
-            let d = w::FindWindowExW(h, 0, defview_cls.as_ptr(), std::ptr::null());
+            let dview = w::wide("SHELLDLL_DefView");
+            let d = w::FindWindowExW(h, 0, dview.as_ptr(), std::ptr::null());
             if d != 0 { out.push(d); }
             1
           }

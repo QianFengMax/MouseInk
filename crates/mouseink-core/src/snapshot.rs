@@ -104,7 +104,7 @@ fn select_region() -> Option<w::RECT> {
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
       style: 0, lpfnWndProc: Some(sel_proc), cbClsExtra: 0, cbWndExtra: 0,
-      hInstance: w::GetModuleHandleW(std::ptr::null()),
+      hInstance: crate::engine::module_handle_pub(),
       hIcon: 0, hCursor: w::LoadCursorW(0, 32515), hbrBackground: 0,
       lpszMenuName: std::ptr::null(), lpszClassName: cls.as_ptr(), hIconSm: 0,
     };
@@ -213,13 +213,13 @@ fn create_stick(hbm: w::HBITMAP, x: i32, y: i32) {
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
       style: 2, lpfnWndProc: Some(stick_proc), cbClsExtra: 0, cbWndExtra: 0,
-      hInstance: w::GetModuleHandleW(std::ptr::null()),
+      hInstance: crate::engine::module_handle_pub(),
       hIcon: 0, hCursor: w::LoadCursorW(0, 32646), hbrBackground: 0,
       lpszMenuName: std::ptr::null(), lpszClassName: cls.as_ptr(), hIconSm: 0,
     };
     w::RegisterClassExW(&wc);
+    let empty_title = w::wide("");
     let hwnd = w::CreateWindowExW(w::WS_EX_LAYERED | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW,
-      let empty_title = w::wide("");
       cls.as_ptr(), empty_title.as_ptr(), w::WS_POPUP | w::WS_VISIBLE,
       x - SHADOW_MARGIN, y - SHADOW_MARGIN, wd + SHADOW_MARGIN*2, ht + SHADOW_MARGIN*2,
       0, 0, crate::engine::module_handle_pub(), std::ptr::null_mut());
@@ -320,7 +320,7 @@ fn create_pip(rc: w::RECT) {
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
       style: 2, lpfnWndProc: Some(pip_proc), cbClsExtra: 0, cbWndExtra: 0,
-      hInstance: w::GetModuleHandleW(std::ptr::null()),
+      hInstance: crate::engine::module_handle_pub(),
       hIcon: 0, hCursor: w::LoadCursorW(0, 32646), hbrBackground: 4,
       lpszMenuName: std::ptr::null(), lpszClassName: cls.as_ptr(), hIconSm: 0,
     };
