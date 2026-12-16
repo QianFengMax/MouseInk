@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Microsoft.UI.Xaml.Controls;
 namespace MouseInk.App.Views;
 
 public sealed class MatchGlobalPage : ContentControl
