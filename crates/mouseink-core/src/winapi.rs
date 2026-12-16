@@ -225,6 +225,7 @@ pub const WS_EX_TOPMOST: u32 = 0x00000008;
 pub const SWP_NOZORDER: u32 = 0x0004;
 pub const GWL_EXSTYLE: i32 = -20;
 pub const GWLP_USERDATA: i32 = -21;
+pub const GWLP_WNDPROC: i32 = -4;
 pub const SPI_GETWORKAREA_DUP: u32 = 0;
 pub const BITMAP_INFO_DEFAULT: (i32, i32) = (0, 0);
 pub const SPI_SETDESKWALLPAPER: u32 = 0x0014;
@@ -389,6 +390,8 @@ extern "system" {
   pub fn FindWindowExW(parent: HWND, childAfter: HWND, lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
   pub fn GetWindowLongW(hWnd: HWND, nIndex: i32) -> i32;
   pub fn SetWindowLongW(hWnd: HWND, nIndex: i32, dwNewLong: i32) -> i32;
+  pub fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
+  pub fn CallWindowProcW(lpPrevWndFunc: isize, hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
   pub fn GetWindow(hWnd: HWND, uCmd: u32) -> HWND;
   pub fn BringWindowToTop(hWnd: HWND) -> i32;
   pub fn EnumChildWindows(hWndParent: HWND, lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;

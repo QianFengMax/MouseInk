@@ -31,6 +31,8 @@ static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);
 static KBD_HOOK: AtomicIsize = AtomicIsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// 子类化前的原始窗口过程（用于未处理消息转发）
+static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 static HOOK_TID: AtomicI32 = AtomicI32::new(0);
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
@@ -213,48 +215,35 @@ pub fn stop() {
 }
 
 fn create_main_window() -> w::HWND {
-  unsafe extern "system" fn wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
-    crate::engine::main_wndproc(h, msg, wp, lp)
-  }
+  // 使用系统内置窗口类 "STATIC" + 预定义窗口过程，避免跨模块 WNDPROC 指针问题。
+  // 消息通过 WndProc 子类化注入（SetWindowLongPtrW 替换 GWLP_WNDPROC）。
   unsafe {
-    // 所有宽字符串绑定到具名变量（临时 Vec 释放 = 悬垂指针）
-    let cls_name = w::wide("MouseIncMainHiddenWnd");
-    let win_title = w::wide("MouseInc");
-    // 关键：.NET 宿主进程里，hInstance 必须用宿主 exe 句柄（GetModuleHandleW(NULL)），
-    // 用 DLL 句柄会让 CreateWindowExW 失败且不设错误码。
+    let cls = w::wide("STATIC");
+    let title = w::wide("MouseInc");
     let hinst = w::GetModuleHandleW(std::ptr::null());
-    let wc = w::WNDCLASSEXW {
-      cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
-      style: 0,
-      lpfnWndProc: Some(wndproc),
-      cbClsExtra: 0,
-      cbWndExtra: 0,
-      hInstance: hinst,
-      hIcon: 0,
-      hCursor: 0,
-      hbrBackground: 0,
-      lpszMenuName: std::ptr::null(),
-      lpszClassName: cls_name.as_ptr(),
-      hIconSm: 0,
-    };
-    w::SetLastError(0);
-    let atom = w::RegisterClassExW(&wc);
-    let err_reg = w::GetLastError();
-    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={err_reg} hinst={hinst}"));
-
     w::SetLastError(0);
     let hwnd = w::CreateWindowExW(
       0,
-      cls_name.as_ptr(),
-      win_title.as_ptr(),
+      cls.as_ptr(),
+      title.as_ptr(),
       w::WS_POPUP,
       0, 0, 128, 128,
       0, 0,
       hinst,
       std::ptr::null_mut(),
     );
-    let err_create = w::GetLastError();
-    log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={err_create}"));
+    log_start(&format!("create_main_window: STATIC hwnd={hwnd} err={}", w::GetLastError()));
+    if hwnd == 0 { return 0; }
+
+    // 子类化：把窗口过程换成我们的（在 DLL 里，但通过 SetWindowLongPtr 设置，
+    // Win32 允许子类化任何窗口，调用时由系统分发）
+    unsafe extern "system" fn subclass_proc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+      crate::engine::main_wndproc(h, msg, wp, lp)
+    }
+    w::SetLastError(0);
+    let old = w::SetWindowLongPtrW(hwnd, w::GWLP_WNDPROC, subclass_proc as usize as isize);
+    ORIG_WNDPROC.store(old, Ordering::SeqCst);
+    log_start(&format!("create_main_window: subclass old={old} err={}", w::GetLastError()));
     hwnd
   }
 }
@@ -323,7 +312,10 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
       0
     }
     w::WM_DESTROY => { w::PostQuitMessage(0); 0 }
-    _ => w::DefWindowProcW(h, msg, wp, lp),
+    _ => {
+      let orig = ORIG_WNDPROC.load(Ordering::SeqCst);
+      if orig != 0 { w::CallWindowProcW(orig, h, msg, wp, lp) } else { w::DefWindowProcW(h, msg, wp, lp) }
+    }
   }
 }
 
