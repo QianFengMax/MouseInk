@@ -48,7 +48,7 @@ struct GestureState {
   brightness: i32,
 }
 
-static STATE: Mutex<GestureState> = Mutex::new(GestureState::new_const());
+static STATE: std::sync::LazyLock<Mutex<GestureState>> = std::sync::LazyLock::new(|| Mutex::new(GestureState::new_const()));
 
 impl GestureState {
   const fn new_const() -> Self {
@@ -80,6 +80,7 @@ pub fn set_config(c: Config) {
 }
 pub fn main_hwnd() -> w::HWND { MAIN_HWND.load(Ordering::SeqCst) }
 pub fn is_paused() -> bool { PAUSED.load(Ordering::SeqCst) }
+pub fn pause(v: bool) { set_paused(v); }
 pub fn set_paused(v: bool) { PAUSED.store(v, Ordering::SeqCst); }
 pub fn tempstr() -> String { STATE.lock().unwrap().tempstr.clone() }
 pub fn set_tempstr(s: String) { STATE.lock().unwrap().tempstr = s; }

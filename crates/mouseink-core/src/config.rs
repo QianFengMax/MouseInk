@@ -73,6 +73,9 @@ impl Config {
       node.as_object_mut().unwrap().insert(last.to_string(), value);
     }
   }
+  pub fn get_int(&self, key: &str, default: i32) -> i32 {
+    self.raw.get(key).and_then(Value::as_i64).map(|v| v as i32).unwrap_or(default)
+  }
   pub fn get_bool(&self, key: &str, default: bool) -> bool {
     self.raw.get(key).and_then(Value::as_bool).unwrap_or(default)
   }
