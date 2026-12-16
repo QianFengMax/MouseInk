@@ -97,7 +97,7 @@ fn is_topmost(h: w::HWND) -> bool {
 pub fn expand(cfg: &Config, s: &str) -> String {
   let mut out = s.to_string();
   let pairs: [(&str, String); 7] = [
-    ("%appdir%", std::env::current_exe().ok().and_then(|p| p.parent().map(|x| x.to_string_lossy().into_owned() + "\\").unwrap_or_default()),
+    ("%appdir%", std::env::current_exe().ok().and_then(|p| p.parent().map(|x| x.to_string_lossy().into_owned() + "\\")).unwrap_or_default()),
     ("%clipboard%", get_clipboard()),
     ("%tempstr%", String::new()),
     ("%filepath%", String::new()),
