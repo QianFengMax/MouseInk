@@ -36,16 +36,12 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Build WinUI 3 app
+      - name: Build WinUI 3 app (framework-dependent)
         shell: pwsh
         run: |
-          $dir = "app/MouseInk.App/bin/${{ matrix.arch }}/Release/net11.0-windows10.0.19041.0"
-          dotnet build app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=${{ matrix.arch }} -p:WindowsAppSDKSelfContained=true -o BuildOut
-          if (Test-Path BuildOut) {
-            Copy-Item "BuildOut\*" Dist -Recurse -Force
-          } else {
-            throw "Build output not found at BuildOut"
-          }
+          dotnet build app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=${{ matrix.arch }} -p:WindowsAppSDKSelfContained=false -p:SelfContained=false -o BuildOut
+          if (-not (Test-Path BuildOut)) { throw "Build output missing" }
+          Copy-Item "BuildOut\*" Dist -Recurse -Force
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
