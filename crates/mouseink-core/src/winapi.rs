@@ -308,6 +308,7 @@ extern "system" {
   pub fn ShellExecuteW(hWnd: HWND, lpOperation: *const u16, lpFile: *const u16,
     lpParameters: *const u16, lpDirectory: *const u16, nShowCmd: i32) -> isize;
   pub fn ShellExecuteExW(lpExecInfo: *mut SHELLEXECUTEINFOW) -> i32;
+  #[link_name = "SHEmptyRecycleBinW"]
   pub fn SHEmptyRecycleBin(hwnd: HWND, pszPath: *const u16, dwFlags: u32) -> i32;
 }
 
