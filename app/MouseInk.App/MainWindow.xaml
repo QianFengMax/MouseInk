@@ -23,7 +23,9 @@
                         PaneDisplayMode="Left" SelectionChanged="Nav_SelectionChanged"
                         IsSettingsVisible="False" Loaded="Nav_Loaded">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="常规" Tag="General" Icon="Setting"/>
+                <NavigationViewItem Content="常规" Tag="General">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE713;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="鼠标手势" Tag="Gesture">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE96E;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
@@ -51,7 +53,9 @@
                 <NavigationViewItem Content="排除列表" Tag="Exclude">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7BA;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="关于" Tag="About" Icon="Help"/>
+                <NavigationViewItem Content="关于" Tag="About">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE897;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
             </NavigationView.MenuItems>
             <Frame x:Name="ContentFrame" Padding="24,18,24,18"/>
         </NavigationView>

@@ -84,15 +84,15 @@ internal static unsafe class CoreApi
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnStringDelegate(IntPtr s);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnErrorDelegate(int code, IntPtr msg);
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int mi_start();
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void mi_stop();
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern void mi_pause(int pause);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_start")] public static extern int mi_start();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_stop")] public static extern void mi_stop();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_pause")] public static extern void mi_pause(int pause);
     public static bool IsPaused { get; private set; }
     public static void SetPause(bool value) { IsPaused = value; mi_pause(value ? 1 : 0); }
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr mi_get_config_json_raw();
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern int mi_set_config_json_raw(byte* json);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern void mi_free_string_raw(IntPtr p);
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern void mi_free_recognition_raw(IntPtr p);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_get_config_json")] private static extern IntPtr mi_get_config_json_raw();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_set_config_json")] private static extern int mi_set_config_json_raw(byte* json);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_free_string")] private static extern void mi_free_string_raw(IntPtr p);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_free_recognition")] private static extern void mi_free_recognition_raw(IntPtr p);
 
     public static string GetConfigJson()
     {
@@ -106,7 +106,7 @@ internal static unsafe class CoreApi
         try { return mi_set_config_json_raw((byte*)p) == 0; } finally { Marshal.FreeHGlobal(p); }
     }
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr mi_recognize_raw(MiPoint* pts, int len, int sensitive);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_recognize")] private static extern IntPtr mi_recognize_raw(MiPoint* pts, int len, int sensitive);
     public static (string Sign, float Confidence) Recognize(IReadOnlyList<(int x, int y)> points, int sensitive)
     {
         if (points.Count < 3) return ("", 0);
@@ -124,7 +124,7 @@ internal static unsafe class CoreApi
         }
     }
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern int mi_execute_action_raw(byte* actionJson);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_execute_action")] private static extern int mi_execute_action_raw(byte* actionJson);
     public static bool ExecuteAction(string actionJson)
     {
         var p = Utf8(actionJson);
