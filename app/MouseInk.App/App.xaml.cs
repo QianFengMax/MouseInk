@@ -11,8 +11,8 @@ public partial class App : Application
     [STAThread]
     static void Main()
     {
-        // unpackaged WinUI3 必须先引导 WindowsAppSDK 运行时，否则 XAML 初始化崩溃 (0xC000027B)
-        Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.Initialize(0x00020007); // WinAppSDK 2.7
+        // self-contained 包内含 WinAppSDK 运行时；framework-dependent 时引导为必需（否则 XAML 崩溃 0xC000027B）
+        try { Microsoft.Windows.ApplicationModel.DynamicDependency.Bootstrap.Initialize(0x00020007); } catch { }
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {

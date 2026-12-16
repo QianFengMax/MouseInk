@@ -33,14 +33,13 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
-      - name: Build WinUI 3 app (framework-dependent)
+      - name: Publish WinUI 3 app (self-contained)
         shell: pwsh
         run: |
-          dotnet build app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=${{ matrix.arch }} -p:WindowsAppSDKSelfContained=false -p:SelfContained=false -o BuildOut
-          if (-not (Test-Path BuildOut)) { throw "Build output missing" }
+          $arch = "${{ matrix.arch }}"
+          $rid = if ($arch -eq 'arm64') { 'win-arm64' } else { 'win-x64' }
+          dotnet publish app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=$arch -r $rid -p:WindowsAppSDKSelfContained=true -p:SelfContained=true -o BuildOut
+          if (-not (Test-Path BuildOut)) { throw "BuildOut missing" }
           Copy-Item "BuildOut\*" Dist -Recurse -Force
 
       - name: Upload artifact
