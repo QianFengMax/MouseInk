@@ -33,31 +33,14 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Publish WinUI 3 app (self-contained)
+      - name: Publish (framework-dependent, small)
         shell: pwsh
         run: |
           $arch = "${{ matrix.arch }}"
           $rid = if ($arch -eq 'arm64') { 'win-arm64' } else { 'win-x64' }
-          dotnet publish app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=$arch -r $rid -p:WindowsAppSDKSelfContained=true -p:SelfContained=true -o BuildOut
+          dotnet publish app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=$arch -r $rid -p:WindowsAppSDKSelfContained=false -p:SelfContained=false -o BuildOut
           if (-not (Test-Path BuildOut)) { throw "BuildOut missing" }
-
-          # 精简：删除多余语言资源与其他架构的 native 运行时，仅保留 en-us/zh-CN/zh-TW
-          $keepLang = @('en-us','zh-cn','zh-tw','en-US','zh-CN','zh-TW')
-          Get-ChildItem BuildOut -Directory | Where-Object {
-            $_.Name -match '^[a-z]{2,3}(-[A-Za-z]+)*(-[A-Za-z]+)?$' -and $keepLang -notcontains $_.Name
-          } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-
-          # runtimes 下只保留目标架构
-          $rt = Join-Path BuildOut 'runtimes'
-          if (Test-Path $rt) {
-            Get-ChildItem $rt -Directory | Where-Object { $_.Name -ne $rid } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-          }
-          # 删除 pdb 与 WebView2 x86/x64 残留
-          Get-ChildItem BuildOut -Recurse -File -Include *.pdb | Remove-Item -Force -ErrorAction SilentlyContinue
-
           Copy-Item "BuildOut\*" Dist -Recurse -Force
-          $size = (Get-ChildItem Dist -Recurse -File | Measure-Object Length -Sum).Sum
-          Write-Output ("DIST_SIZE_MB={0}" -f [math]::Round($size/1MB,1))
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -65,4 +48,3 @@ jobs:
           name: MouseInk-${{ matrix.arch }}
           path: Dist/
           if-no-files-found: error
-          compression-level: 9
