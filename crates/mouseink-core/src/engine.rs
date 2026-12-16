@@ -1,4 +1,5 @@
 //! 引擎：忠实复刻原版 MouseInc 钩子状态机（低层钩子零阻塞 + PostMessage 延迟执行）。
+  log_start(&format!("exec: json={}", v));
 //! 规格来源：docs/RE/main.md
 use crate::{actions, config::Config, recognizer, winapi as w};
 use serde_json::Value;
@@ -126,7 +127,9 @@ pub fn execute_json(v: Value, target: w::HWND) {
   let c = cfg().clone();
   let list = v.as_array().cloned().unwrap_or_else(|| vec![v]);
   let (pts, rect, has_rect) = { let st = STATE.lock().unwrap(); (st.points.clone(), st.rect, st.has_rect) };
+  log_start(&format!("exec: {} actions target={target} json={}", list.len(), v));
   actions::execute_list(&c, &list, target, &pts, rect, has_rect);
+  log_start("exec: done");
 }
 
 pub fn start() -> Result<(), ()> {
