@@ -1,96 +1,101 @@
-using Windows.Foundation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using MouseInk.App.Localization;
-using System;
 using System.Collections.Generic;
 using System.Text.Json.Nodes;
+using Windows.Foundation;
 
 namespace MouseInk.App.Views;
 
+/// <summary>手势列表：以轨迹缩略图展示全部已定义手势（对应 SETTINGS.html list.vue）。</summary>
 public sealed class GestureListPage : Page
 {
-    private readonly ItemsControl _items = new();
+    private readonly StackPanel _wrap = new() { Spacing = 8 };
+
     public GestureListPage()
     {
         var root = UiKit.Stack(0);
         root.Children.Add(UiKit.Header(Strings.T("gesture_list"), Strings.T("no_gesture")));
-        var wrap = new ItemsPanelTemplate(() => new WrapPanel2());
-        _items.ItemsPanel = wrap;
-        root.Children.Add(UiKit.Card(_items));
-        Loaded += (_, _) => Reload();
+        root.Children.Add(UiKit.Card(_wrap));
         Content = UiKit.Scroll(root);
+        Loaded += (_, _) => Reload();
     }
 
     private void Reload()
     {
-        _items.Items.Clear();
-        var arr = App.config_gestures();
-        foreach (var g in arr)
+        _wrap.Children.Clear();
+        var arr = App.Config.GetArray("Gestures");
+        if (arr.Count == 0)
         {
-            var sign = g?["Sign"]?.GetValue<string>() ?? "";
-            var data = g?["Data"]?.AsArray();
+            _wrap.Children.Add(new TextBlock { Text = Strings.T("no_gesture"), Foreground = UiKit.Secondary });
+            return;
+        }
+        // 按行排列（每行 5 个，随可用宽度自适应可后续加 measure）
+        var row = NewRow();
+        int n = 0;
+        foreach (var node in arr)
+        {
+            if (node is not JsonObject g) continue;
+            var sign = g["Sign"]?.GetValue<string>() ?? "";
+            var data = g["Data"] as JsonArray;
             if (data == null) continue;
-            var card = new Border
-            {
-                Width = 140, Height = 168, Margin = new Thickness(6),
-                Background = UiKit.CardBg, BorderBrush = UiKit.CardStroke, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8), Padding = new Thickness(8),
-            };
-            var sp = new StackPanel { Spacing = 6 };
-            // 轨迹预览
-            var canvas = new Canvas { Width = 120, Height = 100, Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
-            var pts = new List<(double, double)>();
-            for (int i = 0; i + 1 < data.Count; i += 2)
-                pts.Add((data[i]!.GetValue<double>(), data[i + 1]!.GetValue<double>()));
-            if (pts.Count >= 2)
-            {
-                var poly = new Polyline
-                {
-                    Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 228, 117, 66)),
-                    StrokeThickness = 2.5,
-                    StrokeLineJoin = PenLineJoin.Round,
-                };
-                foreach (var (x, y) in pts) poly.Points.Add(new Windows.Foundation.Point(x * 1.1 + 5, y * 0.9 + 5));
-                canvas.Children.Add(poly);
-            }
-            sp.Children.Add(canvas);
-            sp.Children.Add(new TextBlock { Text = sign, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-            card.Child = sp;
-            _items.Items.Add(card);
+            row.Children.Add(BuildCard(sign, data));
+            if (++n % 5 == 0) { row = NewRow(); }
         }
-        if (_items.Items.Count == 0)
-            _items.Items.Add(new TextBlock { Text = Strings.T("no_gesture"), Foreground = UiKit.Secondary });
+        if (n % 5 != 0) { /* 最后一行已加入 */ }
     }
-}
 
-/// <summary>简易 Wrap 面板</summary>
-public sealed class WrapPanel2 : Panel
-{
-    protected override Size MeasureOverride(Size availableSize)
+    private StackPanel NewRow()
     {
-        double x = 0, y = 0, rowH = 0, maxW = availableSize.Width;
-        foreach (var c in Children)
-        {
-            c.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var d = c.DesiredSize;
-            if (x + d.Width > maxW && x > 0) { x = 0; y += rowH; rowH = 0; }
-            x += d.Width; rowH = Math.Max(rowH, d.Height);
-        }
-        return new Size(maxW, y + rowH);
+        var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        _wrap.Children.Add(r);
+        return r;
     }
-    protected override Size ArrangeOverride(Size finalSize)
+
+    private static Border BuildCard(string sign, JsonArray data)
     {
-        double x = 0, y = 0, rowH = 0;
-        foreach (var c in Children)
+        var canvas = new Canvas { Width = 110, Height = 92 };
+        var pts = new List<Point>();
+        for (int i = 0; i + 1 < data.Count; i += 2)
         {
-            var d = c.DesiredSize;
-            if (x + d.Width > finalSize.Width && x > 0) { x = 0; y += rowH; rowH = 0; }
-            c.Arrange(new Rect(x, y, d.Width, d.Height));
-            x += d.Width; rowH = Math.Max(rowH, d.Height);
+            var x = data[i]?.GetValue<double>() ?? 0;
+            var y = data[i + 1]?.GetValue<double>() ?? 0;
+            pts.Add(new Point(x * 1.0 + 5, y * 0.85 + 5));
         }
-        return finalSize;
+        if (pts.Count >= 2)
+        {
+            var poly = new Polyline
+            {
+                Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 228, 117, 66)),
+                StrokeThickness = 2.5,
+                StrokeLineJoin = PenLineJoin.Round,
+            };
+            foreach (var p in pts) poly.Points.Add(p);
+            canvas.Children.Add(poly);
+        }
+        var sp = new StackPanel { Spacing = 4 };
+        sp.Children.Add(canvas);
+        sp.Children.Add(new TextBlock
+        {
+            Text = sign,
+            FontSize = 12,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 110,
+        });
+        return new Border
+        {
+            Width = 130,
+            Margin = new Thickness(0, 0, 0, 0),
+            Background = UiKit.CardBg,
+            BorderBrush = UiKit.CardStroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(6),
+            Child = sp,
+        };
     }
 }
