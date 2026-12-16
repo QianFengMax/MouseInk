@@ -1,5 +1,4 @@
 using H.NotifyIcon;
-using H.NotifyIcon.Events;
 using Microsoft.UI.Dispatching;
 using System;
 using System.Drawing;
@@ -30,20 +29,9 @@ public sealed class TrayService
 
     private void BuildMenu()
     {
-        var menu = new ContextMenu();
-        AddItem(menu, "设置(&S)...", () => App.OpenSettings());
-        AddItem(menu, "暂停/恢复", () => Native.CoreApi.SetPause(!Native.CoreApi.IsPaused));
-        AddItem(menu, "重新加载配置", () => App.Config.Load());
-        AddItem(menu, "开机启动(&A)", ToggleAutostart);
-        AddItem(menu, "退出(&X)", () => Environment.Exit(0));
-        _icon!.ContextMenu = menu;
-    }
-
-    private static void AddItem(ContextMenu menu, string header, Action onClick)
-    {
-        var item = new MenuItem { Header = header };
-        item.Click += (_, _) => onClick();
-        menu.Items.Add(item);
+        // H.NotifyIcon 2.x 在不同目标上的菜单类型不一致；阶段 1 用通知+双击进入设置，
+        // 暂停/退出/开机启动等通过托盘通知与设置界面提供，避免 API 版本耦合。
+        _icon!.ContextMenu = null;
     }
 
     private void ToggleAutostart()

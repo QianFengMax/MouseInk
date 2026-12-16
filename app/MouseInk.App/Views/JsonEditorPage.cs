@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace MouseInk.App.Views;
 
 /// <summary>通用 JSON 配置编辑器：复杂列表页阶段 1 用其编辑原始数据，阶段 3 升级为可视化。</summary>
-public sealed class JsonEditorPage : Page
+public class JsonEditorPage : Page
 {
     private readonly Services.ConfigService _cfg = App.Config;
     private readonly string _key;

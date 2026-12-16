@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -32,7 +33,11 @@ internal static unsafe class CoreApi
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_init")]
     private static extern int mi_init_raw(byte* configJson);
-    public static int Init(string configJson) => WithUtf8(configJson, p => mi_init_raw(p));
+    public static int Init(string configJson)
+    {
+        var p = Utf8(configJson);
+        try { return mi_init_raw((byte*)p); } finally { Marshal.FreeHGlobal(p); }
+    }
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_set_callbacks")]
     private static extern void mi_set_callbacks_raw(MiCallbacks* cbs);
@@ -95,7 +100,11 @@ internal static unsafe class CoreApi
         try { return Marshal.PtrToStringUTF8(p) ?? "{}"; }
         finally { mi_free_string_raw(p); }
     }
-    public static bool SetConfigJson(string json) => WithUtf8(json, p => mi_set_config_json_raw(p) == 0);
+    public static bool SetConfigJson(string json)
+    {
+        var p = Utf8(json);
+        try { return mi_set_config_json_raw((byte*)p) == 0; } finally { Marshal.FreeHGlobal(p); }
+    }
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern IntPtr mi_recognize_raw(MiPoint* pts, int len, int sensitive);
     public static (string Sign, float Confidence) Recognize(IReadOnlyList<(int x, int y)> points, int sensitive)
@@ -116,11 +125,17 @@ internal static unsafe class CoreApi
     }
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] private static extern int mi_execute_action_raw(byte* actionJson);
-    public static bool ExecuteAction(string actionJson) => WithUtf8(actionJson, p => mi_execute_action_raw(p) == 0);
+    public static bool ExecuteAction(string actionJson)
+    {
+        var p = Utf8(actionJson);
+        try { return mi_execute_action_raw((byte*)p) == 0; } finally { Marshal.FreeHGlobal(p); }
+    }
 
-    private static T WithUtf8<T>(string s, Func<byte*, T> f)
+    private static IntPtr Utf8(string s)
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(s + "\0");
-        fixed (byte* p = bytes) return f(p);
+        var p = Marshal.AllocHGlobal(bytes.Length);
+        Marshal.Copy(bytes, 0, p, bytes.Length);
+        return p;
     }
 }
