@@ -1,9 +1,19 @@
-#![allow(non_snake_case)]
-//! MouseInk Core 动态库入口。
+#![allow(non_snake_case, non_camel_case_types, dead_code, unused_variables, unused_unsafe)]
+//! MouseInk Core —— WinUI3 + Rust 重写的 MouseInc，忠实复刻原版行为。
 pub mod actions;
+pub mod addgesture;
+pub mod clipmenu;
 pub mod config;
 pub mod engine;
 pub mod ffi;
+pub mod matchrule;
+pub mod miscextra;
+pub mod notify;
+pub mod ocr;
+pub mod osd;
 pub mod recognizer;
-#[cfg(windows)]
+pub mod settings_server;
+pub mod snapshot;
+pub mod sound;
+pub mod tray;
 pub mod winapi;

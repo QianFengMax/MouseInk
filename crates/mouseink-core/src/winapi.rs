@@ -22,10 +22,49 @@ pub type WNDPROC = Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -
 
 #[repr(C)] #[derive(Clone, Copy, Default, Debug)] pub struct POINT { pub x: i32, pub y: i32 }
 #[repr(C)] #[derive(Clone, Copy, Default, Debug)] pub struct RECT { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+#[repr(C)] #[derive(Clone, Copy)] pub struct MONITORINFO {
+  pub cbSize: u32, pub rcMonitor: RECT, pub rcWork: RECT, pub dwFlags: u32,
+}
+impl Default for MONITORINFO {
+  fn default() -> Self { Self { cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+    rcMonitor: RECT::default(), rcWork: RECT::default(), dwFlags: 0 } }
+}
 
 #[repr(C)] #[derive(Clone, Copy, Default)]
 pub struct MSG { pub hwnd: HWND, pub message: u32, pub wParam: WPARAM, pub lParam: LPARAM, pub time: u32, pub pt: POINT, pub lPrivate: u32 }
 
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct LOGFONTW {
+  pub lfHeight: i32, pub lfWidth: i32, pub lfEscapement: i32, pub lfOrientation: i32,
+  pub lfWeight: i32, pub lfItalic: u8, pub lfUnderline: u8, pub lfStrikeOut: u8,
+  pub lfCharSet: u8, pub lfOutPrecision: u8, pub lfClipPrecision: u8, pub lfQuality: u8,
+  pub lfPitchAndFamily: u8, pub lfFaceName: [u16; 32],
+}
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct SIZEL { pub cx: i32, pub cy: i32 }
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct BITMAPINFOHEADER {
+  pub biSize: u32, pub biWidth: i32, pub biHeight: i32, pub biPlanes: u16, pub biBitCount: u16,
+  pub biCompression: u32, pub biSizeImage: u32, pub biXPelsPerMeter: i32, pub biYPelsPerMeter: i32,
+  pub biClrUsed: u32, pub biClrImportant: u32,
+}
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct BITMAPINFO { pub bmiHeader: BITMAPINFOHEADER, pub bmiColors: [u32; 3] }
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct BLENDFUNCTION { pub BlendOp: u8, pub BlendFlags: u8, pub SourceConstantAlpha: u8, pub AlphaFormat: u8 }
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct CURSORINFO { pub cbSize: u32, pub flags: u32, pub hCursor: HCURSOR, pub ptScreenPos: POINT }
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct KBDLLHOOKSTRUCT { pub vkCode: u32, pub scanCode: u32, pub flags: u32, pub time: u32, pub dwExtraInfo: usize }
+#[repr(C)]
+pub struct DWM_THUMBNAIL_PROPERTIES {
+  pub dwFlags: u32, pub rcDestination: RECT, pub rcSource: RECT,
+  pub opacity: u8, pub fVisible: i32, pub fSourceClientAreaOnly: i32,
+}
+impl Default for DWM_THUMBNAIL_PROPERTIES {
+  fn default() -> Self { Self { dwFlags: 0, rcDestination: RECT::default(), rcSource: RECT::default(),
+    opacity: 255, fVisible: 1, fSourceClientAreaOnly: 0 } }
+}
 #[repr(C)] #[derive(Clone, Copy, Default)]
 pub struct MSLLHOOKSTRUCT { pub pt: POINT, pub mouseData: u32, pub flags: u32, pub time: u32, pub dwExtraInfo: usize }
 
@@ -145,10 +184,38 @@ pub const VK_MEDIA_NEXT_TRACK: u16 = 0xB0;
 pub const VK_MEDIA_PREV_TRACK: u16 = 0xB1;
 pub const VK_MEDIA_PLAY_PAUSE: u16 = 0xB3;
 
+pub const GA_ROOT: u32 = 2;
+pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+pub const LLMHF_INJECTED: u32 = 0x00000001;
+pub const LLKHF_INJECTED: u32 = 0x00000010;
+pub const LLKHF_EXTENDED: u32 = 0x00000001;
 pub const MOD_ALT: u32 = 0x0001;
 pub const MOD_CONTROL: u32 = 0x0002;
 pub const MOD_SHIFT: u32 = 0x0004;
 pub const MOD_WIN: u32 = 0x0008;
+pub const MOD_NOREPEAT: u32 = 0x4000;
+pub const WM_APP: u32 = 0x8000;
+pub const WM_MBUTTONDOWN_NC: u32 = 0x00A7;
+pub const WM_MOUSEMOVE_NC: u32 = 0x00A0;
+pub const GA_ROOTOWNER: u32 = 3;
+pub const SM_CXSMICON: i32 = 49;
+pub const SM_CYSMICON: i32 = 50;
+pub const GCLP_HICON: i32 = -14;
+pub const TPM_RETURNCMD: u32 = 0x0100;
+pub const TPM_NONOTIFY: u32 = 0x0080;
+pub const TPM_RIGHTBUTTON: u32 = 0x0002;
+pub const MF_SEPARATOR: u32 = 0x00000800;
+pub const MF_POPUP: u32 = 0x00000010;
+pub const MF_CHECKED: u32 = 0x00000008;
+pub const MF_STRING: u32 = 0x00000000;
+pub const WM_IME_CONTROL: u32 = 0x0283;
+pub const IMC_GETCONVERSIONMODE: usize = 0x0001;
+pub const INVALID_HANDLE_VALUE: isize = -1;
+pub const SMTO_ABORTIFHUNG: u32 = 0x0002;
+pub const SW_SHOWNOACTIVATE: i32 = 4;
+pub const SPI_GETWORKAREA: u32 = 0x0030;
+pub const BITMAP_INFO_DEFAULT: (i32, i32) = (0, 0);
+pub const SPI_SETDESKWALLPAPER: u32 = 0x0014;
 
 pub const WS_POPUP: u32 = 0x80000000;
 pub const WS_EX_LAYERED: u32 = 0x00080000;
@@ -198,6 +265,15 @@ pub const KEY_READ: u32 = 0x20019;
 pub const KEY_WRITE: u32 = 0x20006;
 pub const REG_SZ: u32 = 1;
 pub const REG_DWORD: u32 = 4;
+
+/// 便捷：像素高负值 + 字重
+pub fn CreateFontW_manual(px: i32, weight: i32) -> HGDIOBJ {
+  let face = wide("Microsoft YaHei UI");
+  unsafe { CreateFontW(px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr()) }
+}
+pub fn CreateFontIndirectW_manual(lf: *const u8) -> HGDIOBJ {
+  unsafe { CreateFontIndirectW(lf as *const LOGFONTW) }
+}
 
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 pub fn rgb(hex: &str) -> u32 {
@@ -263,6 +339,40 @@ extern "system" {
   pub fn RegisterHotKey(hWnd: HWND, id: i32, fsModifiers: u32, vk: u32) -> i32;
   pub fn UnregisterHotKey(hWnd: HWND, id: i32) -> i32;
   pub fn SHAppBarMessage(dwMessage: u32, pData: *mut c_void) -> usize;
+  pub fn SendMessageTimeoutW(hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM, fuFlags: u32, uTimeout: u32, lpdwResult: *mut usize) -> LRESULT;
+  pub fn UpdateLayeredWindow(hWnd: HWND, hdcDst: HDC, pptDst: *const POINT, psize: *const isize,
+    hdcSrc: HDC, pptSrc: *const POINT, crKey: u32, pblend: *const BLENDFUNCTION, dwFlags: u32) -> i32;
+  pub fn SetCapture(hWnd: HWND) -> HWND;
+  pub fn ReleaseCapture() -> i32;
+  pub fn GetCursorInfo(pci: *mut CURSORINFO) -> i32;
+  pub fn DrawIconEx(hdc: HDC, x: i32, y: i32, hIcon: HICON, cx: i32, cy: i32, istepIfAniCur: u32, hbrFlickerFreeDraw: HBRUSH, diFlags: u32) -> i32;
+  pub fn CreatePopupMenu() -> isize;
+  pub fn AppendMenuW(hMenu: isize, uFlags: u32, uIDNewItem: usize, lpNewItem: *const u16) -> i32;
+  pub fn TrackPopupMenu(hMenu: isize, uFlags: u32, x: i32, y: i32, nReserved: i32, hWnd: HWND, prcRect: *const RECT) -> i32;
+  pub fn DestroyMenu(hMenu: isize) -> i32;
+  pub fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
+  pub fn LoadImageW(hInst: HINSTANCE, name: *const u16, type_: u32, cx: i32, cy: i32, fuLoad: u32) -> isize;
+  pub fn DestroyIcon(hIcon: HICON) -> i32;
+  pub fn GetClassLongW(hWnd: HWND, nIndex: i32) -> u32;
+  pub fn MessageBoxW(hWnd: HWND, lpText: *const u16, lpCaption: *const u16, uType: u32) -> i32;
+  pub fn RegisterWindowMessageW(lpString: *const u16) -> u32;
+  pub fn GetAsyncKeyState(vKey: i32) -> i16;
+  pub fn GetKeyState(nVirtKey: i32) -> i16;
+  pub fn GetAncestor(hwnd: HWND, gaFlags: u32) -> HWND;
+  pub fn GetWindowDC(hWnd: HWND) -> HDC;
+  pub fn ScreenToClient(hWnd: HWND, lpPoint: *mut POINT) -> i32;
+  pub fn ClientToScreen(hWnd: HWND, lpPoint: *mut POINT) -> i32;
+  pub fn GetMonitorInfoW(hMonitor: isize, lpmi: *mut MONITORINFO) -> i32;
+  pub fn MonitorFromWindow(hwnd: HWND, dwFlags: u32) -> isize;
+  pub fn MonitorFromPoint(pt: POINT, dwFlags: u32) -> isize;
+  pub fn SetTimer(hWnd: HWND, nIDEvent: usize, uElapse: u32, lpTimerFunc: *mut c_void) -> usize;
+  pub fn KillTimer(hWnd: HWND, uIDEvent: usize) -> i32;
+  pub fn IsZoomed(hWnd: HWND) -> i32;
+  pub fn IsIconic(hWnd: HWND) -> i32;
+  pub fn SetWindowTextW(hWnd: HWND, lpString: *const u16) -> i32;
+  pub fn GetKeyNameTextW(lParam: i32, lpString: *mut u16, cchSize: i32) -> i32;
+  pub fn MapVirtualKeyW(uCode: u32, uMapType: u32) -> u32;
+  pub fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut c_void, fWinIni: u32) -> i32;
   pub fn WindowFromPoint(Point: POINT) -> HWND;
   pub fn FindWindowW(lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
   pub fn FindWindowExW(parent: HWND, childAfter: HWND, lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
@@ -281,9 +391,14 @@ extern "system" {
   pub fn GlobalLock(hMem: isize) -> *mut c_void;
   pub fn GlobalUnlock(hMem: isize) -> i32;
   pub fn lstrlenW(lpString: *const u16) -> i32;
+  pub fn GetModuleFileNameW(hModule: HMODULE, lpFilename: *mut u16, nSize: u32) -> u32;
+  pub fn ExpandEnvironmentStringsW(lpSrc: *const u16, lpDst: *mut u16, nSize: u32) -> u32;
+  pub fn CreateMutexW(lpMutexAttributes: *mut c_void, bInitialOwner: i32, lpName: *const u16) -> isize;
   pub fn GetEnvironmentVariableW(lpName: *const u16, lpBuffer: *mut u16, nSize: u32) -> u32;
   pub fn WaitForSingleObject(hHandle: isize, dwMilliseconds: u32) -> u32;
   pub fn CloseHandle(hObject: isize) -> i32;
+  pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
+  pub fn QueryFullProcessImageNameW(hProcess: isize, dwFlags: u32, lpExeName: *mut u16, lpdwSize: *mut u32) -> i32;
   pub fn GetLastError() -> u32;
 }
 
@@ -298,9 +413,25 @@ extern "system" {
   pub fn SetROP2(hdc: HDC, iRopMode: i32) -> i32;
   pub fn SetTextColor(hdc: HDC, crColor: u32) -> u32;
   pub fn SetBkMode(hdc: HDC, iBkMode: i32) -> i32;
+  pub fn GetTextExtentPoint32W(hdc: HDC, lpString: *const u16, c: i32, lpSize: *mut SIZEL) -> i32;
   pub fn TextOutW(hdc: HDC, x: i32, y: i32, lpString: *const u16, nCount: i32) -> i32;
   pub fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
   pub fn Rectangle(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+  pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
+  pub fn CreateCompatibleBitmap(hdc: HDC, cx: i32, cy: i32) -> HBITMAP;
+  pub fn DeleteDC(hdc: HDC) -> i32;
+  pub fn StretchBlt(hdcDst: HDC, x: i32, y: i32, cx: i32, cy: i32, hdcSrc: HDC, x1: i32, y1: i32, cx1: i32, cy1: i32, rop: u32) -> i32;
+  pub fn GetObjectW(h: HGDIOBJ, c: i32, pv: *mut c_void) -> i32;
+  pub fn BitBlt(hdcDst: HDC, x: i32, y: i32, cx: i32, cy: i32, hdcSrc: HDC, x1: i32, y1: i32, rop: u32) -> i32;
+  pub fn CreateDIBSection(hdc: HDC, pbmi: *const BITMAPINFO, usage: u32, ppvBits: *mut *mut c_void, hSection: isize, offset: u32) -> HBITMAP;
+  pub fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> isize;
+  pub fn SetDeviceGammaRamp(hdc: HDC, lpRamp: *const c_void) -> i32;
+  pub fn CreateFontIndirectW(lf: *const LOGFONTW) -> HGDIOBJ;
+  pub fn CreateFontW(cHeight: i32, cWidth: i32, cEscapement: i32, cOrientation: i32, cWeight: i32,
+    bItalic: u32, bUnderline: u32, bStrikeOut: u32, iCharSet: u32, iOutPrecision: u32,
+    iClipPrecision: u32, iQuality: u32, iPitchAndFamily: u32, pszFaceName: *const u16) -> HGDIOBJ;
+
+  pub fn GetDeviceCaps(hdc: HDC, index: i32) -> i32;
 }
 
 #[link(name = "shell32")]
@@ -309,7 +440,29 @@ extern "system" {
     lpParameters: *const u16, lpDirectory: *const u16, nShowCmd: i32) -> isize;
   pub fn ShellExecuteExW(lpExecInfo: *mut SHELLEXECUTEINFOW) -> i32;
   #[link_name = "SHEmptyRecycleBinW"]
+  #[link_name = "SHEmptyRecycleBinW"]
   pub fn SHEmptyRecycleBin(hwnd: HWND, pszPath: *const u16, dwFlags: u32) -> i32;
+  pub fn SHOpenFolderAndSelectItems(pidlFolder: *const c_void, cidl: u32, apidl: *const *const c_void, dwFlags: u32) -> i32;
+  pub fn ILCreateFromPathW(pszPath: *const u16) -> *mut c_void;
+  pub fn ILFree(pidl: *mut c_void);
+  pub fn CommandLineToArgvW(lpCmdLine: *const u16, pNumArgs: *mut i32) -> *mut *mut u16;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+  pub fn DwmRegisterThumbnail(dest: HWND, src: HWND, phThumbnailId: *mut isize) -> i32;
+  pub fn DwmUpdateThumbnailProperties(hThumbnailId: isize, ptnProperties: *const DWM_THUMBNAIL_PROPERTIES) -> i32;
+  pub fn DwmUnregisterThumbnail(hThumbnailId: isize) -> i32;
+}
+
+#[link(name = "winmm")]
+extern "system" {
+  pub fn PlaySoundW(pszSound: *const u16, hmod: HMODULE, fdwSound: u32) -> i32;
+}
+
+#[link(name = "imm32")]
+extern "system" {
+  pub fn ImmGetDefaultIMEWnd(hWnd: HWND) -> HWND;
 }
 
 #[link(name = "advapi32")]
@@ -317,5 +470,7 @@ extern "system" {
   pub fn RegOpenKeyExW(hKey: isize, lpSubKey: *const u16, ulOptions: u32, samDesired: u32, phkResult: *mut isize) -> i32;
   pub fn RegSetValueExW(hKey: isize, lpValueName: *const u16, reserved: u32, dwType: u32, lpData: *const u8, cbData: u32) -> i32;
   pub fn RegDeleteValueW(hKey: isize, lpValueName: *const u16) -> i32;
+  pub fn RegQueryValueExW(hKey: isize, lpValueName: *const u16, lpReserved: *mut u32, lpType: *mut u32, lpData: *mut u8, lpcbData: *mut u32) -> i32;
+  pub fn RegCreateKeyExW(hKey: isize, lpSubKey: *const u16, reserved: u32, lpClass: *const u16, dwOptions: u32, samDesired: u32, lpSecurityAttributes: *mut c_void, phkResult: *mut isize, lpdwDisposition: *mut u32) -> i32;
   pub fn RegCloseKey(hKey: isize) -> i32;
 }

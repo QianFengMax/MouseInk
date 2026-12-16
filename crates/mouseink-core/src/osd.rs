@@ -1,0 +1,535 @@
+//! OSD 覆盖层：手势轨迹 / 通知横幅 / 输入法提示 / 大写锁定（分层窗口 + GDI 绘制）。
+use crate::engine;
+use crate::winapi as w;
+use serde_json::Value;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::Mutex;
+
+static H_TRACE: AtomicIsize = AtomicIsize::new(0);
+static H_BANNER: AtomicIsize = AtomicIsize::new(0);
+static H_IME: AtomicIsize = AtomicIsize::new(0);
+static H_CAPS: AtomicIsize = AtomicIsize::new(0);
+static TRACE_COLOR: Mutex<u32> = Mutex::new(0x00E47542);
+static BANNER_TEXT: Mutex<(String, String, u32)> = Mutex::new((String::new(), String::new(), 0));
+static IME_TEXT: Mutex<String> = Mutex::new(String::new());
+static CAPS_TEXT: Mutex<String> = Mutex::new(String::new());
+static TRACE_LABEL: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+static LAST_CAPS: Mutex<bool> = Mutex::new(false);
+static LAST_ZH: Mutex<i32> = Mutex::new(-1);
+
+const TIMER_BANNER: usize = 9001;
+const TIMER_IME_HIDE: usize = 9002;
+const TIMER_CAPS_HIDE: usize = 9003;
+const TIMER_IME_FOLLOW: usize = 9010;
+const TIMER_CAPS_FOLLOW: usize = 9011;
+
+fn rgb_parts(hex: &str) -> (u8, u8, u8) {
+  let h = hex.trim_start_matches('#');
+  if h.len() != 6 { return (228, 117, 66); }
+  (u8::from_str_radix(&h[0..2], 16).unwrap_or(228),
+   u8::from_str_radix(&h[2..4], 16).unwrap_or(117),
+   u8::from_str_radix(&h[4..6], 16).unwrap_or(66))
+}
+
+pub fn init() {
+  unsafe {
+    let full = virtual_screen();
+    H_TRACE.store(create_layer("MouseIncTrace", full.0, full.1, full.2, full.3, trace_wndproc), Ordering::SeqCst);
+    H_BANNER.store(create_layer("MouseIncBanner", 0, 0, 400, 100, banner_wndproc), Ordering::SeqCst);
+    H_IME.store(create_layer("MouseIncImeTip", 0, 0, 80, 48, ime_wndproc), Ordering::SeqCst);
+    H_CAPS.store(create_layer("MouseIncCapsLed", 0, 0, 160, 48, caps_wndproc), Ordering::SeqCst);
+  }
+}
+
+fn virtual_screen() -> (i32, i32, i32, i32) {
+  unsafe {
+    (w::GetSystemMetrics(w::SM_XVIRTUALSCREEN), w::GetSystemMetrics(w::SM_YVIRTUALSCREEN),
+     w::GetSystemMetrics(w::SM_CXVIRTUALSCREEN).max(1), w::GetSystemMetrics(w::SM_CYVIRTUALSCREEN).max(1))
+  }
+}
+
+// ============ 分层窗口基础 ============
+
+struct Surface { hdc: w::HDC, hbmp: w::HBITMAP, old: w::HGDIOBJ, bits: *mut u32, w: i32, h: i32 }
+
+fn make_surface(hwnd: w::HWND, wd: i32, ht: i32) -> Option<Surface> {
+  unsafe {
+    let screen = w::GetDC(0);
+    let hdc = w::CreateCompatibleDC(screen);
+    let bmi = w::BITMAPINFO {
+      bmiHeader: w::BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<w::BITMAPINFOHEADER>() as u32,
+        biWidth: wd, biHeight: -ht, biPlanes: 1, biBitCount: 32,
+        biCompression: 0, biSizeImage: (wd*ht*4) as u32, ..Default::default()
+      },
+      bmiColors: [0; 3],
+    };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    let hbmp = w::CreateDIBSection(hdc, &bmi, 0, &mut bits, 0, 0);
+    if hbmp == 0 { w::DeleteDC(hdc); w::ReleaseDC(0, screen); return None; }
+    let old = w::SelectObject(hdc, hbmp);
+    // 清为全透明
+    std::ptr::write_bytes(bits as *mut u8, 0, (wd*ht*4) as usize);
+    w::ReleaseDC(0, screen);
+    Some(Surface { hdc, hbmp, old, bits: bits as *mut u32, w: wd, h: ht })
+  }
+}
+
+fn push_surface(hwnd: w::HWND, s: &Surface, x: i32, y: i32) {
+  unsafe {
+    // GDI 绘制后 alpha 全 0：按亮度补 alpha
+    let n = (s.w * s.h) as usize;
+    for i in 0..n {
+      let px = *s.bits.add(i);
+      if px & 0x00FFFFFF != 0 {
+        *s.bits.add(i) = px | 0xFF000000;
+      }
+    }
+    let pt_dst = w::POINT { x, y };
+    let sz = (((s.h as isize) << 32) | (s.w as isize & 0xFFFFFFFF)) as isize;
+    let pt_src = w::POINT { x: 0, y: 0 };
+    let blend = w::BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+    w::UpdateLayeredWindow(hwnd, 0, &pt_dst, &sz, s.hdc, &pt_src, 0, &blend, w::LWA_ALPHA);
+  }
+}
+
+fn free_surface(s: Surface) {
+  unsafe { w::SelectObject(s.hdc, s.old); w::DeleteObject(s.hbmp); w::DeleteDC(s.hdc); }
+}
+
+fn create_layer(cls: &str, x: i32, y: i32, wd: i32, ht: i32,
+                proc_: unsafe extern "system" fn(w::HWND, u32, usize, isize) -> isize) -> w::HWND {
+  unsafe {
+    let c = w::wide(cls);
+    let wc = w::WNDCLASSEXW {
+      cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
+      style: 0, lpfnWndProc: Some(proc_), cbClsExtra: 0, cbWndExtra: 0,
+      hInstance: w::GetModuleHandleW(std::ptr::null()),
+      hIcon: 0, hCursor: 0, hbrBackground: 0, lpszMenuName: std::ptr::null(),
+      lpszClassName: c.as_ptr(), hIconSm: 0,
+    };
+    w::RegisterClassExW(&wc);
+    w::CreateWindowExW(
+      w::WS_EX_LAYERED | w::WS_EX_TRANSPARENT | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW | w::WS_EX_NOACTIVATE,
+      c.as_ptr(), w::wide(cls).as_ptr(), w::WS_POPUP, x, y, wd, ht, 0, 0,
+      w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut())
+  }
+}
+
+// ============ 手势轨迹 ============
+
+pub fn reset_gesture_color() {
+  let (rand, draw) = engine::with_config(|c| {
+    let mg = c.raw.get("MouseGesture");
+    (mg.and_then(|x| x.get("RandColor")).and_then(Value::as_bool).unwrap_or(false),
+     mg.and_then(|x| x.get("DrawColor")).and_then(Value::as_str).unwrap_or("#E47542").to_string())
+  }).unwrap_or((false, "#E47542".into()));
+  let c = if rand {
+    let r = (pseudo_rand() % 180 + 50) as u32;
+    let g = (pseudo_rand() % 180 + 50) as u32;
+    let b = (pseudo_rand() % 180 + 50) as u32;
+    (r << 16) | (g << 8) | b
+  } else { let (r,g,b) = rgb_parts(&draw); ((r as u32) << 16) | ((g as u32) << 8) | (b as u32) };
+  *TRACE_COLOR.lock().unwrap() = c;
+}
+
+fn pseudo_rand() -> u32 {
+  use std::time::{SystemTime, UNIX_EPOCH};
+  (SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(12345) >> 3) & 0xFFFF
+}
+
+pub fn render_trace() {
+  let hwnd = H_TRACE.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  let (points, active) = {
+    // 复用 engine 内部状态：通过公开接口取
+    engine::trace_points()
+  };
+  if points.len() < 2 { return; }
+  let (sw, sy, vw, vh) = virtual_screen();
+  let (draw_trace, width, arrow, draw_result, font_size, offset, fail_color) = engine::with_config(|c| {
+    let mg = c.raw.get("MouseGesture");
+    let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
+    let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
+    (gb("DrawTrace", true), gi("TraceWidth", 3).max(1) as i32, gb("TraceArrow", true),
+     gb("DrawResult", true), gi("FontSize", 26) as i32, gi("Offset", 150) as i32,
+     mg.and_then(|x| x.get("FailColor")).and_then(Value::as_str).unwrap_or("#CAD0D3").to_string())
+  }).unwrap_or((true, 3, true, true, 26, 150, "#CAD0D3".into()));
+
+  if !draw_trace && !draw_result { return; }
+  let Some(s) = make_surface(hwnd, vw, vh) else { return; };
+  unsafe {
+    if draw_trace {
+      let color = *TRACE_COLOR.lock().unwrap();
+      let pen = w::CreatePen(w::PS_SOLID, width, color);
+      let old_pen = w::SelectObject(s.hdc, pen);
+      for pair in points.windows(2) {
+        w::MoveToEx(s.hdc, pair[0].x - sw, pair[0].y - sy, std::ptr::null_mut());
+        w::LineTo(s.hdc, pair[1].x - sw, pair[1].y - sy);
+      }
+      if arrow && points.len() >= 3 {
+        let a = points[points.len()-3]; let b = points[points.len()-1];
+        draw_arrow(s.hdc, a.x-sw, a.y-sy, b.x-sw, b.y-sy, width, color);
+      }
+      w::SelectObject(s.hdc, old_pen);
+      w::DeleteObject(pen);
+    }
+    if draw_result {
+      let (label, matched) = TRACE_LABEL.lock().unwrap().clone();
+      if !label.is_empty() {
+        let (cr, cg, cb) = if matched { let c = *TRACE_COLOR.lock().unwrap();
+          (((c>>16)&0xFF) as u8, ((c>>8)&0xFF) as u8, (c&0xFF) as u8) } else { rgb_parts(&fail_color) };
+        let em = (font_size.max(14) as f64 * 1.45) as i32;
+        // 结果文字：主屏水平居中、距底 Offset
+        let cx = w::GetSystemMetrics(w::SM_CXSCREEN) / 2;
+        let screen_bottom = w::GetSystemMetrics(w::SM_CYSCREEN);
+        let cy = (screen_bottom - offset.clamp(30, (vh - 60).max(30))).max(0) - sy;
+        draw_outlined_text(s.hdc, &label, cx, cy, em, (cr as u32)<<16 | (cg as u32)<<8 | (cb as u32));
+      }
+    }
+    let _ = active;
+  }
+  push_surface(hwnd, &s, virtual_screen().0, virtual_screen().1);
+  free_surface(s);
+}
+
+fn draw_arrow(hdc: w::HDC, ax: i32, ay: i32, bx: i32, by: i32, width: i32, color: u32) {
+  let dx = (bx - ax) as f64; let dy = (by - ay) as f64;
+  let len = (dx*dx + dy*dy).sqrt();
+  if len < 1.0 { return; }
+  let ux = dx / len; let uy = dy / len;
+  let size = (6.0 * width as f64).max(10.0);
+  let px = -uy; let py = ux;
+  let tipx = bx as f64; let tipy = by as f64;
+  let p1 = (tipx - ux*size + px*size*0.6, tipy - uy*size + py*size*0.6);
+  let p2 = (tipx - ux*size - px*size*0.6, tipy - uy*size - py*size*0.6);
+  let pen = w::CreatePen(w::PS_SOLID, width, color);
+  let old = w::SelectObject(hdc, pen);
+  unsafe {
+    w::MoveToEx(hdc, p1.0 as i32, p1.1 as i32, std::ptr::null_mut());
+    w::LineTo(hdc, tipx as i32, tipy as i32);
+    w::MoveToEx(hdc, p2.0 as i32, p2.1 as i32, std::ptr::null_mut());
+    w::LineTo(hdc, tipx as i32, tipy as i32);
+    w::SelectObject(hdc, old);
+    w::DeleteObject(pen);
+  }
+}
+
+/// 白字 + 彩色描边（原版效果：先描边后白字）
+fn draw_outlined_text(hdc: w::HDC, text: &str, cx: i32, cy: i32, em: i32, stroke: u32) {
+  let wide = w::wide(text);
+  unsafe {
+    let font = w::CreateFontW_manual(-em, 700);
+    let old = w::SelectObject(hdc, font);
+    w::SetBkMode(hdc, w::TRANSPARENT);
+    let len = w::lstrlenW(wide.as_ptr());
+    // 先量宽，使文字水平居中
+    let mut sz = w::SIZEL::default();
+    w::GetTextExtentPoint32W(hdc, wide.as_ptr(), len, &mut sz);
+    let ox = cx - sz.cx / 2;
+    w::SetTextColor(hdc, stroke);
+    for (dx, dy) in [(-3,0),(3,0),(0,-3),(0,3),(-2,-2),(2,-2),(-2,2),(2,2)] {
+      w::TextOutW(hdc, ox + dx, cy + dy, wide.as_ptr(), len);
+    }
+    w::SetTextColor(hdc, 0x00FFFFFF);
+    w::TextOutW(hdc, ox, cy, wide.as_ptr(), len);
+    w::SelectObject(hdc, old);
+    w::DeleteObject(font);
+  }
+}
+
+fn text_size_mw(text: &str, px: i32) -> (i32, i32) {
+  // 粗略估算：中文字宽 ≈ px，ASCII ≈ px*0.55
+  let mut wpx = 0f64;
+  for ch in text.chars() {
+    let c = ch as u32;
+    wpx += if c >= 0x2E80 { px as f64 } else { px as f64 * 0.55 };
+  }
+  (wpx.ceil() as i32, (px as f64 * 1.4).ceil() as i32)
+}
+
+/// 圆角矩形 pill
+fn draw_pill(hdc: w::HDC, x: i32, y: i32, cw: i32, ch: i32, radius: i32, color: u32) {
+  unsafe {
+    let brush = w::CreateSolidBrush(color);
+    let rgn = w::CreateRoundRectRgn(x, y, x + cw + 1, y + ch + 1, radius, radius);
+    // 用 Ellipse/Rectangle 组合简化：直接填充圆角区
+    w::SelectObject(hdc, brush);
+    let pen = w::CreatePen(w::PS_SOLID, 1, color);
+    let oldp = w::SelectObject(hdc, pen);
+    w::Ellipse(hdc, x, y, x + radius*2, y + radius*2);
+    w::Rectangle(hdc, x + radius, y, x + cw - radius, y + ch);
+    w::Rectangle(hdc, x, y + radius, x + cw, y + ch - radius);
+    w::SelectObject(hdc, oldp);
+    w::SelectObject(hdc, brush);
+    w::DeleteObject(pen);
+    w::DeleteObject(brush);
+    let _ = rgn;
+  }
+}
+
+// ============ 通知横幅 ============
+
+pub fn show_banner(title: &str, text: &str, duration_ms: u32) {
+  let hwnd = H_BANNER.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  *BANNER_TEXT.lock().unwrap() = (title.to_string(), text.to_string(), duration_ms);
+  let (tw, th) = text_size_mw(title, 15);
+  let (bw, bh) = text_size_mw(text, 14);
+  let wndw = ((tw.max(bw) + 36) as i32).clamp(220, 390);
+  let wndh = ((th + bh + 28) as i32).clamp(68, 160);
+  unsafe {
+    let mut wa = w::RECT::default();
+    w::SystemParametersInfoW(w::SPI_GETWORKAREA, 0, (&mut wa as *mut w::RECT) as *mut core::ffi::c_void, 0);
+    let x = wa.right - wndw - 10;
+    let y = wa.bottom - wndh - 10;
+    w::SetWindowPos(hwnd, w::HWND_TOPMOST, x, y, wndw, wndh, w::SWP_NOACTIVATE);
+    draw_banner(hwnd, wndw, wndh);
+    w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE);
+    w::SetTimer(hwnd, TIMER_BANNER, duration_ms.max(400), std::ptr::null_mut());
+  }
+}
+
+fn draw_banner(hwnd: w::HWND, wndw: i32, wndh: i32) {
+  let (title, text, _) = BANNER_TEXT.lock().unwrap().clone();
+  let Some(s) = make_surface(hwnd, wndw, wndh) else { return; };
+  unsafe {
+    // 背景卡片 + 边框
+    w::SetBkMode(s.hdc, w::TRANSPARENT);
+    let bg = w::CreateSolidBrush(0x001F1F1F);
+    let old = w::SelectObject(s.hdc, bg);
+    w::Rectangle(s.hdc, 0, 0, wndw + 1, wndh + 1);
+    w::SelectObject(s.hdc, old);
+    w::DeleteObject(bg);
+  }
+  unsafe {
+    let font_t = w::CreateFontW_manual(-15, 700);
+    let font_b = w::CreateFontW_manual(-14, 400);
+    let old = w::SelectObject(s.hdc, font_t);
+    w::SetTextColor(s.hdc, 0x00FFFFFF);
+    let t = w::wide(&title);
+    w::TextOutW(s.hdc, 16, 11, t.as_ptr(), w::lstrlenW(t.as_ptr()));
+    w::SelectObject(s.hdc, font_b);
+    w::SetTextColor(s.hdc, 0x00D7D7D7);
+    let b = w::wide(&text);
+    w::TextOutW(s.hdc, 16, 32, b.as_ptr(), w::lstrlenW(b.as_ptr()));
+    w::SelectObject(s.hdc, old);
+    w::DeleteObject(font_t); w::DeleteObject(font_b);
+  }
+  // 边框
+  push_surface(hwnd, &s, 0, 0);
+  free_surface(s);
+}
+
+unsafe extern "system" fn banner_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  match msg {
+    w::WM_TIMER if wp == TIMER_BANNER => { w::KillTimer(h, TIMER_BANNER); w::ShowWindow(h, w::SW_HIDE); 0 }
+    w::WM_CLOSE => 0,
+    _ => w::DefWindowProcW(h, msg, wp, lp),
+  }
+}
+
+// ============ 按键回显 ============
+
+pub fn key_chord_text(vk: u16, scan: u16, extended: bool) -> String {
+  let mut s = String::new();
+  unsafe {
+    if (w::GetAsyncKeyState(w::VK_CONTROL as i32) & 0x8000u16 as i16) != 0 { s.push_str("Ctrl + "); }
+    if (w::GetAsyncKeyState(w::VK_MENU as i32) & 0x8000u16 as i16) != 0 { s.push_str("Alt + "); }
+    if (w::GetAsyncKeyState(w::VK_SHIFT as i32) & 0x8000u16 as i16) != 0 { s.push_str("Shift + "); }
+    if (w::GetAsyncKeyState(w::VK_LWIN as i32) & 0x8000u16 as i16) != 0
+      || (w::GetAsyncKeyState(w::VK_RWIN as i32) & 0x8000u16 as i16) != 0 { s.push_str("Win + "); }
+  }
+  let mut name = [0u16; 64];
+  let lparam = ((scan as i32) << 16) | (if extended { 1 << 24 } else { 0 });
+  let n = unsafe { w::GetKeyNameTextW(lparam, name.as_mut_ptr(), 64) };
+  if n > 0 { s.push_str(&String::from_utf16_lossy(&name[..n as usize])); }
+  else { s.push_str(&format!("VK{}", vk)); }
+  s
+}
+
+pub fn show_keycast(chord: &str, duration_ms: u32) {
+  let hwnd = H_BANNER.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  let (kc_x, kc_y, fs, bg, tc, sc, fade) = engine::with_config(|c| {
+    let k = c.raw.get("Keycast");
+    let gi = |key: &str, d: i64| k.and_then(|x| x.get(key)).and_then(Value::as_i64).unwrap_or(d) as i32;
+    let gs = |key: &str, d: &str| k.and_then(|x| x.get(key)).and_then(Value::as_str).unwrap_or(d).to_string();
+    (gi("X", 40), gi("Y", 84), gi("FontSize", 24), gs("BackgroundColor", "#353535"),
+     gs("TextColor", "#FFFFFF"), gs("TextShadowColor", "#141414"), gi("Fade", 5))
+  }).unwrap_or((40, 84, 24, "#353535".into(), "#FFFFFF".into(), "#141414".into(), 5));
+  let _ = fade;
+  let (tw, th) = text_size_mw(chord, fs);
+  let wndw = (tw + 36).clamp(80, 900);
+  let wndh = (th + 22).clamp(40, 180);
+  unsafe {
+    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
+    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
+    let x = (sw * kc_x.clamp(5, 95) / 100) - wndw / 2;
+    let y = (sh * kc_y.clamp(5, 95) / 100) - wndh / 2;
+    w::SetWindowPos(hwnd, w::HWND_TOPMOST, x, y, wndw, wndh, w::SWP_NOACTIVATE);
+    let Some(s) = make_surface(hwnd, wndw, wndh) else { return; };
+    let (br, bg_, bb) = rgb_parts(&bg);
+    draw_pill(s.hdc, 0, 0, wndw, wndh, 10, ((br as u32)<<16)|((bg_ as u32)<<8)|(bb as u32));
+    let font = w::CreateFontW_manual(-fs, 700);
+    let old = w::SelectObject(s.hdc, font);
+    w::SetBkMode(s.hdc, w::TRANSPARENT);
+    let wtext = w::wide(chord);
+    let (cr, cg, cb2) = rgb_parts(&tc);
+    let (sr, sg, sb) = rgb_parts(&sc);
+    w::SetTextColor(s.hdc, ((sr as u32)<<16)|((sg as u32)<<8)|(sb as u32));
+    w::TextOutW(s.hdc, 18 + 2, (wndh - th)/2 + 2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
+    w::SetTextColor(s.hdc, ((cr as u32)<<16)|((cg as u32)<<8)|(cb2 as u32));
+    w::TextOutW(s.hdc, 18, (wndh - th)/2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
+    w::SelectObject(s.hdc, old); w::DeleteObject(font);
+    push_surface(hwnd, &s, 0, 0);
+    free_surface(s);
+    w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE);
+    w::SetTimer(hwnd, TIMER_BANNER, duration_ms.max(400), std::ptr::null_mut());
+  }
+}
+
+// ============ IME / CapsLock ============
+
+pub fn caps_lock_on() -> bool { unsafe { (w::GetKeyState(w::VK_CAPITAL as i32) & 1) != 0 } }
+
+pub fn send_caps_toggle() {
+  for up in [false, true] {
+    let mut inp = w::INPUT::key(w::KEYBDINPUT {
+      wVk: w::VK_CAPITAL, wScan: 0,
+      dwFlags: if up { w::KEYEVENTF_KEYUP } else { 0 }, time: 0, dwExtraInfo: 0,
+    });
+    unsafe { w::SendInput(1, &mut inp, std::mem::size_of::<w::INPUT>() as i32); }
+  }
+}
+
+pub fn update_ime_and_caps(silent_init: bool) {
+  if engine::is_paused() { return; }
+  let caps = caps_lock_on();
+  let (caps_enabled, caps_unlock, show_ime) = engine::with_config(|c| (
+    c.get_bool("CapsLockLed", false), c.get_bool("CapsUnlock", false), c.get_bool("ShowIme", false)))
+    .unwrap_or((false, false, false));
+  let mut last = LAST_CAPS.lock().unwrap();
+  let changed = *last != caps;
+  *last = caps;
+  if changed || silent_init {
+    if caps_enabled && changed && !silent_init { show_caps_led(); }
+    if caps && caps_unlock {
+      let hwnd = engine::main_hwnd();
+      unsafe { if hwnd != 0 { w::SetTimer(hwnd, crate::engine::TIMER_CAPS_UNLOCK, 30000, std::ptr::null_mut()); } }
+    } else {
+      let hwnd = engine::main_hwnd();
+      unsafe { if hwnd != 0 { w::KillTimer(hwnd, crate::engine::TIMER_CAPS_UNLOCK); } }
+    }
+  }
+  if show_ime {
+    unsafe {
+      let fg = w::GetForegroundWindow();
+      let ime = w::ImmGetDefaultIMEWnd(fg);
+      if ime != 0 {
+        let mut out: usize = 0;
+        let ok = w::SendMessageTimeoutW(ime, w::WM_IME_CONTROL, w::IMC_GETCONVERSIONMODE, 0, w::SMTO_ABORTIFHUNG, 60, &mut out);
+        if ok != 0 {
+          let zh = if (out & 1) != 0 { 1 } else { 0 };
+          let mut lz = LAST_ZH.lock().unwrap();
+          if *lz != zh {
+            let first = *lz == -1;
+            *lz = zh;
+            if !first || silent_init { drop(lz); show_ime_tip(if zh == 1 { "中" } else { "英" }); }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn show_caps_led() {
+  let hwnd = H_CAPS.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  let on = caps_lock_on();
+  *CAPS_TEXT.lock().unwrap() = if on { "A".into() } else { "a".into() };
+  unsafe {
+    let mut pt = w::POINT::default(); w::GetCursorPos(&mut pt);
+    let offset = 16;
+    w::SetWindowPos(hwnd, w::HWND_TOPMOST, pt.x + 16, pt.y + offset, 46, 34, w::SWP_NOACTIVATE);
+    let Some(s) = make_surface(hwnd, 46, 34) else { return; };
+    draw_pill(s.hdc, 0, 0, 46, 34, 8, 0x00E47542);
+    let font = w::CreateFontW_manual(-16, 700);
+    let old = w::SelectObject(s.hdc, font);
+    w::SetBkMode(s.hdc, w::TRANSPARENT);
+    w::SetTextColor(s.hdc, 0x00FFFFFF);
+    let t = w::wide(if on { "A" } else { "a" });
+    w::TextOutW(s.hdc, 16, 8, t.as_ptr(), w::lstrlenW(t.as_ptr()));
+    w::SelectObject(s.hdc, old); w::DeleteObject(font);
+    push_surface(hwnd, &s, pt.x + 16, pt.y + offset);
+    free_surface(s);
+    w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE);
+    w::SetWindowPos(hwnd, w::HWND_TOPMOST, pt.x + 16, pt.y + offset, 46, 34, w::SWP_NOACTIVATE | w::SWP_SHOWWINDOW);
+    w::SetTimer(hwnd, TIMER_CAPS_HIDE, 950, std::ptr::null_mut());
+    w::SetTimer(hwnd, TIMER_CAPS_FOLLOW, 16, std::ptr::null_mut());
+  }
+}
+
+fn show_ime_tip(text: &str) {
+  let hwnd = H_IME.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  *IME_TEXT.lock().unwrap() = text.to_string();
+  unsafe {
+    let mut pt = w::POINT::default(); w::GetCursorPos(&mut pt);
+    let Some(s) = make_surface(hwnd, 46, 34) else { return; };
+    draw_pill(s.hdc, 0, 0, 46, 34, 8, 0x00E47542);
+    let font = w::CreateFontW_manual(-16, 700);
+    let old = w::SelectObject(s.hdc, font);
+    w::SetBkMode(s.hdc, w::TRANSPARENT);
+    w::SetTextColor(s.hdc, 0x00FFFFFF);
+    let t = w::wide(text);
+    w::TextOutW(s.hdc, 14, 8, t.as_ptr(), w::lstrlenW(t.as_ptr()));
+    w::SelectObject(s.hdc, old); w::DeleteObject(font);
+    push_surface(hwnd, &s, pt.x + 16, pt.y + 16);
+    free_surface(s);
+    w::SetWindowPos(hwnd, w::HWND_TOPMOST, pt.x + 16, pt.y + 16, 46, 34, w::SWP_NOACTIVATE | w::SWP_SHOWWINDOW);
+    w::SetTimer(hwnd, TIMER_IME_HIDE, 950, std::ptr::null_mut());
+    w::SetTimer(hwnd, TIMER_IME_FOLLOW, 16, std::ptr::null_mut());
+  }
+}
+
+pub fn hide_trace() {
+  let hwnd = H_TRACE.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  unsafe { w::ShowWindow(hwnd, w::SW_HIDE); }
+}
+
+pub fn set_trace_label(label: &str, matched: bool) {
+  *TRACE_LABEL.lock().unwrap() = (label.to_string(), matched);
+}
+
+unsafe extern "system" fn trace_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  match msg {
+    w::WM_CLOSE => 0,
+    _ => w::DefWindowProcW(h, msg, wp, lp),
+  }
+}
+unsafe extern "system" fn ime_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  match msg {
+    w::WM_TIMER if wp == TIMER_IME_HIDE => { w::KillTimer(h, TIMER_IME_HIDE); w::KillTimer(h, TIMER_IME_FOLLOW); w::ShowWindow(h, w::SW_HIDE); 0 }
+    w::WM_TIMER if wp == TIMER_IME_FOLLOW => {
+      let mut pt = w::POINT::default(); w::GetCursorPos(&mut pt);
+      w::SetWindowPos(h, w::HWND_TOPMOST, pt.x + 16, pt.y + 16, 46, 34, w::SWP_NOACTIVATE);
+      0
+    }
+    w::WM_CLOSE => 0,
+    _ => w::DefWindowProcW(h, msg, wp, lp),
+  }
+}
+unsafe extern "system" fn caps_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  match msg {
+    w::WM_TIMER if wp == TIMER_CAPS_HIDE => { w::KillTimer(h, TIMER_CAPS_HIDE); w::KillTimer(h, TIMER_CAPS_FOLLOW); w::ShowWindow(h, w::SW_HIDE); 0 }
+    w::WM_TIMER if wp == TIMER_CAPS_FOLLOW => {
+      let mut pt = w::POINT::default(); w::GetCursorPos(&mut pt);
+      w::SetWindowPos(h, w::HWND_TOPMOST, pt.x + 16, pt.y + 16, 46, 34, w::SWP_NOACTIVATE);
+      0
+    }
+    w::WM_CLOSE => 0,
+    _ => w::DefWindowProcW(h, msg, wp, lp),
+  }
+}

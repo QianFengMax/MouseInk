@@ -1,48 +1,146 @@
-//! 引擎：低级鼠标钩子、手势状态机、轨迹窗口、动作匹配与分发。
-use crate::{actions, config::Config, ffi::{self, MiPoint}, recognizer, winapi as w};
+//! 引擎：忠实复刻原版 MouseInc 钩子状态机（低层钩子零阻塞 + PostMessage 延迟执行）。
+//! 规格来源：docs/RE/main.md
+use crate::{actions, config::Config, recognizer, winapi as w};
 use serde_json::Value;
-use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+pub const WM_TRAYICON: u32 = w::WM_APP + 101;
+pub const WM_RELOAD_CFG: u32 = w::WM_APP + 102;
+pub const WM_EXEC_DEFERRED: u32 = w::WM_APP + 103;
+pub const WM_SHOW_CLIPMENU: u32 = w::WM_APP + 104;
+pub const WM_SHOW_ADD_GESTURE: u32 = w::WM_APP + 105;
+pub const WM_CHECK_IME_STATUS: u32 = w::WM_APP + 106;
+pub const WM_RENDER_TRACE: u32 = w::WM_APP + 107;
+pub const WM_UPDATE_CAPSLOCK: u32 = w::WM_APP + 108;
+pub const TIMER_CAPS_UNLOCK: usize = 9101;
+pub const TIMER_CHECK_IME: usize = 9102;
+pub const ID_TRAY_PAUSE: usize = 1001;
+pub const ID_TRAY_SETTINGS: usize = 1002;
+pub const ID_TRAY_RELOAD: usize = 1003;
+pub const ID_TRAY_AUTORUN: usize = 1004;
+pub const ID_TRAY_MANUAL: usize = 1005;
+pub const ID_TRAY_UPDATE: usize = 1006;
+pub const ID_TRAY_ABOUT: usize = 1007;
+pub const ID_TRAY_EXIT: usize = 1008;
+pub const ID_CLIP_BASE: usize = 2000;
+pub const HOTKEY_BASE: i32 = 4000;
+
 static CONFIG: OnceLock<Mutex<Config>> = OnceLock::new();
-static HOOK: AtomicIsize = AtomicIsize::new(0);
-static TRACE_HWND: AtomicIsize = AtomicIsize::new(0);
-static HOOK_THREAD_ID: AtomicI32 = AtomicI32::new(0);
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);
+static KBD_HOOK: AtomicIsize = AtomicIsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static TRACE: std::sync::LazyLock<Mutex<TraceState>> = std::sync::LazyLock::new(|| Mutex::new(TraceState::new()));
+static HOOK_TID: AtomicI32 = AtomicI32::new(0);
+pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone)]
-struct TraceState {
-  active: bool,
-  started: std::time::Instant,
+#[derive(Default)]
+struct GestureState {
+  rbutton_down: bool, gesture_active: bool, wheel_switched: bool, trace_render_pending: bool,
+  start_pt: w::POINT, down_tick: u64, last_move_tick: u64, target_hwnd: w::HWND,
   points: Vec<w::POINT>,
-  moving: bool,
-}
-impl TraceState {
-  fn new() -> Self { Self { active: false, started: std::time::Instant::now(), points: Vec::new(), moving: false } }
+  start_geom: w::POINT, end_geom: w::POINT, rect: w::RECT, has_rect: bool,
+  lbutton_down: bool, lbutton_start: w::POINT, lbutton_tick: u64, fast_paste_triggered: bool,
+  alt_mbutton_down: bool, alt_mbutton_dragged: bool, alt_drag_hwnd: w::HWND,
+  alt_drag_start_pt: w::POINT, alt_drag_start_rc: w::RECT,
+  active_corner: i32, injecting_rbutton: bool, tempstr: String, last_ctrl_c_tick: u64,
+  hidden_tray: Vec<w::HWND>, pending_actions: Option<Value>, pending_target: w::HWND,
+  brightness: i32,
 }
 
-fn cfg() -> std::sync::MutexGuard<'static, Config> {
+static STATE: Mutex<GestureState> = Mutex::new(GestureState::new_const());
+
+impl GestureState {
+  const fn new_const() -> Self {
+    Self {
+      rbutton_down: false, gesture_active: false, wheel_switched: false, trace_render_pending: false,
+      start_pt: w::POINT { x: 0, y: 0 }, down_tick: 0, last_move_tick: 0, target_hwnd: 0,
+      points: Vec::new(), start_geom: w::POINT { x: 0, y: 0 }, end_geom: w::POINT { x: 0, y: 0 },
+      rect: w::RECT { left: 0, top: 0, right: 0, bottom: 0 }, has_rect: false,
+      lbutton_down: false, lbutton_start: w::POINT { x: 0, y: 0 }, lbutton_tick: 0,
+      fast_paste_triggered: false, alt_mbutton_down: false, alt_mbutton_dragged: false,
+      alt_drag_hwnd: 0, alt_drag_start_pt: w::POINT { x: 0, y: 0 },
+      alt_drag_start_rc: w::RECT { left: 0, top: 0, right: 0, bottom: 0 },
+      active_corner: -1, injecting_rbutton: false, tempstr: String::new(),
+      last_ctrl_c_tick: 0, hidden_tray: Vec::new(), pending_actions: None, pending_target: 0,
+      brightness: 100,
+    }
+  }
+}
+
+pub fn cfg() -> std::sync::MutexGuard<'static, Config> {
   CONFIG.get_or_init(|| Mutex::new(Config::default())).lock().unwrap()
+}
+pub fn with_config<T>(f: impl FnOnce(&Config) -> T) -> Option<T> {
+  CONFIG.get().map(|m| f(&m.lock().unwrap()))
 }
 pub fn set_config(c: Config) {
   let slot = CONFIG.get_or_init(|| Mutex::new(c.clone()));
   *slot.lock().unwrap() = c;
 }
-pub fn with_config<T>(f: impl FnOnce(&Config) -> T) -> Option<T> {
-  CONFIG.get().map(|m| f(&m.lock().unwrap()))
+pub fn main_hwnd() -> w::HWND { MAIN_HWND.load(Ordering::SeqCst) }
+pub fn is_paused() -> bool { PAUSED.load(Ordering::SeqCst) }
+pub fn set_paused(v: bool) { PAUSED.store(v, Ordering::SeqCst); }
+pub fn tempstr() -> String { STATE.lock().unwrap().tempstr.clone() }
+pub fn set_tempstr(s: String) { STATE.lock().unwrap().tempstr = s; }
+pub fn hidden_tray_hide(h: w::HWND) { STATE.lock().unwrap().hidden_tray.push(h); }
+pub fn hidden_tray_show_all() -> bool {
+  let mut st = STATE.lock().unwrap();
+  if st.hidden_tray.is_empty() { return false; }
+  for &h in st.hidden_tray.iter() { unsafe { if w::IsWindow(h) != 0 { w::ShowWindow(h, w::SW_SHOW); w::SetForegroundWindow(h); } } }
+  st.hidden_tray.clear();
+  true
 }
-pub fn pause(v: bool) { actions::PAUSED.store(v, Ordering::SeqCst); }
+pub fn trace_points() -> (Vec<w::POINT>, bool) {
+  let st = STATE.lock().unwrap();
+  (st.points.clone(), st.rbutton_down && st.gesture_active)
+}
+pub fn trace_render_clear() { STATE.lock().unwrap().trace_render_pending = false; }
+pub fn gesture_rect() -> (w::RECT, bool) { let st = STATE.lock().unwrap(); (st.rect, st.has_rect) }
+pub fn gesture_endpoints() -> (w::POINT, w::POINT) { let st = STATE.lock().unwrap(); (st.start_geom, st.end_geom) }
+
+fn now_ms() -> u64 {
+  use std::time::{SystemTime, UNIX_EPOCH};
+  SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+pub fn queue_actions(a: Value, target: w::HWND) {
+  let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+  {
+    let mut st = STATE.lock().unwrap();
+    st.pending_actions = Some(a);
+    st.pending_target = target;
+  }
+  if hwnd != 0 { unsafe { w::PostMessageW(hwnd, WM_EXEC_DEFERRED, 0, 0); } }
+}
+
+pub fn execute_deferred() {
+  let (a, target) = { let mut st = STATE.lock().unwrap(); (st.pending_actions.take(), st.pending_target) };
+  if let Some(v) = a { execute_json(v, target); }
+}
+
+pub fn execute_json(v: Value, target: w::HWND) {
+  let c = cfg().clone();
+  let list = v.as_array().cloned().unwrap_or_else(|| vec![v]);
+  let (pts, rect, has_rect) = { let st = STATE.lock().unwrap(); (st.points.clone(), st.rect, st.has_rect) };
+  actions::execute_list(&c, &list, target, &pts, rect, has_rect);
+}
 
 pub fn start() -> Result<(), ()> {
   if RUNNING.swap(true, Ordering::SeqCst) { return Ok(()); }
-  let hwnd = create_trace_window();
-  TRACE_HWND.store(hwnd, Ordering::SeqCst);
-  HOOK_THREAD_ID.store(unsafe { w::GetCurrentThreadId() } as i32, Ordering::SeqCst);
-  let h = unsafe { w::SetWindowsHookExW(w::WH_MOUSE_LL, Some(mouse_proc), w::GetModuleHandleW(std::ptr::null()), 0) };
-  if h == 0 { RUNNING.store(false, Ordering::SeqCst); return Err(()); }
-  HOOK.store(h, Ordering::SeqCst);
+  HOOK_TID.store(unsafe { w::GetCurrentThreadId() } as i32, Ordering::SeqCst);
+  let hwnd = create_main_window();
+  if hwnd == 0 { RUNNING.store(false, Ordering::SeqCst); return Err(()); }
+  MAIN_HWND.store(hwnd, Ordering::SeqCst);
+  crate::osd::init();
+  crate::tray::update_icon();
+  let mh = unsafe { w::SetWindowsHookExW(w::WH_MOUSE_LL, Some(mouse_proc), w::GetModuleHandleW(std::ptr::null()), 0) };
+  let kh = unsafe { w::SetWindowsHookExW(w::WH_KEYBOARD_LL, Some(kbd_proc), w::GetModuleHandleW(std::ptr::null()), 0) };
+  MOUSE_HOOK.store(mh, Ordering::SeqCst);
+  KBD_HOOK.store(kh, Ordering::SeqCst);
+  if mh == 0 { RUNNING.store(false, Ordering::SeqCst); return Err(()); }
+  register_hotkeys();
+  unsafe { w::SetTimer(hwnd, TIMER_CHECK_IME, 100, std::ptr::null_mut()); }
   let mut msg = w::MSG::default();
   while unsafe { w::GetMessageW(&mut msg, 0, 0, 0) } > 0 {
     unsafe { w::TranslateMessage(&msg); w::DispatchMessageW(&msg); }
@@ -51,213 +149,581 @@ pub fn start() -> Result<(), ()> {
 }
 
 pub fn stop() {
-  let h = HOOK.swap(0, Ordering::SeqCst);
-  if h != 0 { unsafe { w::UnhookWindowsHookEx(h); } }
-  let hwnd = TRACE_HWND.swap(0, Ordering::SeqCst);
-  if hwnd != 0 { unsafe { w::DestroyWindow(hwnd); } }
+  let mh = MOUSE_HOOK.swap(0, Ordering::SeqCst);
+  let kh = KBD_HOOK.swap(0, Ordering::SeqCst);
+  unsafe {
+    if mh != 0 { w::UnhookWindowsHookEx(mh); }
+    if kh != 0 { w::UnhookWindowsHookEx(kh); }
+  }
+  restore_brightness();
+  { let _ = hidden_tray_show_all(); }
   if RUNNING.swap(false, Ordering::SeqCst) {
-    let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
+    let tid = HOOK_TID.load(Ordering::SeqCst);
     if tid != 0 { unsafe { w::PostThreadMessageW(tid as u32, w::WM_QUIT, 0, 0); } }
   }
 }
 
-unsafe extern "system" fn mouse_proc(code: i32, wparam: usize, lparam: isize) -> isize {
-  let hook = HOOK.load(Ordering::SeqCst);
-  if code != w::HC_ACTION { return w::CallNextHookEx(hook, code, wparam, lparam); }
-  let m = &*(lparam as *const w::MSLLHOOKSTRUCT);
-  let msg = wparam as u32;
-  let mut intercept = false;
-
-  // 在锁外读取配置快照，避免回调中重入死锁
-  let (enabled, wheel_switch, start_distance, timeout, sensitive, restore) = {
-    let c = cfg();
-    let mg = c.raw.get("MouseGesture");
-    let get_bool = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
-    let get_i64 = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
-    (get_bool("Open", true), get_bool("WheelSwitch", true),
-     get_i64("StartDistance", 10) as i32, get_i64("Timeout", 1000) as u64,
-     get_i64("Sensitive", 50) as i32, get_bool("RestoreEvent", false))
-  };
-  let _ = sensitive;
-
-  if !actions::PAUSED.load(Ordering::SeqCst) && enabled {
-    match msg {
-      w::WM_RBUTTONDOWN => {
-        let mut st = TRACE.lock().unwrap();
-        st.active = true; st.started = std::time::Instant::now();
-        st.points.clear(); st.points.push(m.pt); st.moving = false;
-        if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_started) { unsafe { cb(); } }
-      }
-      w::WM_MOUSEMOVE => {
-        let mut st = TRACE.lock().unwrap();
-        if !st.active { drop(st); return w::CallNextHookEx(hook, code, wparam, lparam); }
-        let last = st.points.last().copied().unwrap_or(m.pt);
-        if (m.pt.x - last.x).abs() + (m.pt.y - last.y).abs() >= 2 { st.points.push(m.pt); }
-        if !st.moving {
-          let first = st.points.first().copied().unwrap_or(m.pt);
-          if (m.pt.x - first.x).abs() + (m.pt.y - first.y).abs() >= start_distance { st.moving = true; }
-        }
-        if st.moving && st.started.elapsed().as_millis() > timeout as u128 {
-          st.active = false; st.points.clear();
-          if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { unsafe { cb(); } }
-        } else { show_trace(&st); }
-      }
-      w::WM_MOUSEWHEEL if wheel_switch => {
-        let st = TRACE.lock().unwrap();
-        if st.active && st.moving {
-          let delta = ((m.mouseData >> 16) as i16) as i32;
-          let sign = if delta > 0 { "WheelSwitchUp" } else { "WheelSwitchDown" };
-          let snapshot = st.clone();
-          let cfg_snapshot = cfg().clone();
-          drop(st);
-          resolve_and_execute(&cfg_snapshot, sign, &snapshot.points);
-          let mut s = TRACE.lock().unwrap();
-          s.active = false; s.points.clear(); s.moving = false;
-          intercept = true;
-        }
-      }
-      w::WM_RBUTTONUP => {
-        let snapshot = { let st = TRACE.lock().unwrap(); st.clone() };
-        if snapshot.active {
-          if snapshot.moving && snapshot.points.len() >= 3 {
-            let pts: Vec<MiPoint> = snapshot.points.iter().map(|p| MiPoint { x: p.x, y: p.y }).collect();
-            let (gestures_v, start_dist) = {
-              let c = cfg();
-              (c.raw.get("Gestures").cloned().unwrap_or(Value::Array(Vec::new())),
-               c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance"))
-                 .and_then(Value::as_i64).unwrap_or(10) as i32)
-            };
-            let rec = recognizer::recognize_with_templates(&pts, sensitive, start_dist, &gestures_v);
-            if rec.sign.is_empty() {
-              if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_failed) { unsafe { cb(); } }
-            } else {
-              let cfg_snapshot = cfg().clone();
-              resolve_and_execute(&cfg_snapshot, &rec.sign, &snapshot.points);
-            }
-          }
-          let mut s = TRACE.lock().unwrap();
-          s.active = false; s.points.clear(); s.moving = false;
-          hide_trace();
-          intercept = restore;
-        }
-      }
-      _ => {}
-    }
+fn create_main_window() -> w::HWND {
+  unsafe extern "system" fn wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    crate::engine::main_wndproc(h, msg, wp, lp)
   }
-  if intercept { 0 } else { w::CallNextHookEx(hook, code, wparam, lparam) }
-}
-
-fn resolve_and_execute(c: &Config, sign: &str, points: &[w::POINT]) {
-  let mut found = None;
-  if let Some(list) = c.raw.get("MatchGlobal").and_then(Value::as_array) {
-    for item in list {
-      if item.get("Sign").and_then(Value::as_str) == Some(sign)
-        && item.get("Valid").and_then(Value::as_bool).unwrap_or(true) {
-        found = item.get("Actions").cloned(); break;
-      }
-    }
-  }
-  if let Some(a) = found { execute_json_with(c, &a, points); }
-  if let Some(cb) = ffi::callbacks().and_then(|c| c.on_gesture_recognized) {
-    let s = CString::new(sign).unwrap_or_default();
-    unsafe { cb(s.as_ptr(), s.as_ptr()); }
-  }
-}
-
-pub fn execute_json(v: &Value) {
-  let points = { TRACE.lock().unwrap().points.clone() };
-  let c = cfg().clone();
-  execute_json_with(&c, v, &points);
-}
-fn execute_json_with(c: &Config, v: &Value, points: &[w::POINT]) {
-  let arr = v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]);
-  for res in actions::execute_batch(c, &arr, points) {
-    match res {
-      actions::ActionResult::Internal(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_internal) {
-        let cs = CString::new(s).unwrap_or_default(); unsafe { cb(cs.as_ptr()); }
-      },
-      actions::ActionResult::Capture(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_capture) {
-        let cs = CString::new(s).unwrap_or_default(); unsafe { cb(cs.as_ptr()); }
-      },
-      actions::ActionResult::Error(s) => if let Some(cb) = ffi::callbacks().and_then(|c| c.on_error) {
-        let cs = CString::new(s.clone()).unwrap_or_default(); unsafe { cb(2, cs.as_ptr()); }
-      },
-      _ => {}
-    }
-  }
-}
-
-fn show_trace(st: &TraceState) {
-  if st.points.len() < 2 { return; }
-  let hwnd = TRACE_HWND.load(Ordering::SeqCst);
-  if hwnd == 0 { return; }
-  let (draw, width, color) = {
-    let c = cfg();
-    let mg = c.raw.get("MouseGesture");
-    (mg.and_then(|x| x.get("DrawTrace")).and_then(Value::as_bool).unwrap_or(true),
-     mg.and_then(|x| x.get("TraceWidth")).and_then(Value::as_i64).unwrap_or(3) as i32,
-     w::rgb(mg.and_then(|x| x.get("DrawColor")).and_then(Value::as_str).unwrap_or("#E47542")))
-  };
-  if !draw { return; }
   unsafe {
-    let hdc = w::GetDC(hwnd);
-    let sx = w::GetSystemMetrics(w::SM_XVIRTUALSCREEN);
-    let sy = w::GetSystemMetrics(w::SM_YVIRTUALSCREEN);
-    let pen = w::CreatePen(w::PS_SOLID, width, color);
-    let old = w::SelectObject(hdc, pen);
-    for pair in st.points.windows(2) {
-      w::MoveToEx(hdc, pair[0].x - sx, pair[0].y - sy, std::ptr::null_mut());
-      w::LineTo(hdc, pair[1].x - sx, pair[1].y - sy);
-    }
-    w::SelectObject(hdc, old);
-    w::DeleteObject(pen);
-    w::ReleaseDC(hwnd, hdc);
-  }
-}
-fn hide_trace() {
-  let hwnd = TRACE_HWND.load(Ordering::SeqCst);
-  if hwnd != 0 { unsafe { w::InvalidateRect(hwnd, std::ptr::null(), 1); } }
-}
-
-unsafe extern "system" fn trace_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
-  match msg {
-    w::WM_PAINT => {
-      let mut ps: w::PAINTSTRUCT = std::mem::zeroed();
-      let hdc = w::BeginPaint(h, &mut ps);
-      // 用透明背景清除：填充整屏透明色键
-      w::SetROP2(hdc, 2 /* R2_WHITE */);
-      w::EndPaint(h, &ps);
-      0
-    }
-    w::WM_DESTROY => 0,
-    _ => w::DefWindowProcW(h, msg, wp, lp),
-  }
-}
-
-fn create_trace_window() -> w::HWND {
-  unsafe {
-    let sw = w::GetSystemMetrics(w::SM_CXVIRTUALSCREEN);
-    let sh = w::GetSystemMetrics(w::SM_CYVIRTUALSCREEN);
-    let sx = w::GetSystemMetrics(w::SM_XVIRTUALSCREEN);
-    let sy = w::GetSystemMetrics(w::SM_YVIRTUALSCREEN);
-    let cls = w::wide("MouseInkTrace");
+    let cls = w::wide("MouseIncMainHiddenWnd");
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
-      style: 0, lpfnWndProc: Some(trace_wndproc), cbClsExtra: 0, cbWndExtra: 0,
+      style: 0, lpfnWndProc: Some(wndproc), cbClsExtra: 0, cbWndExtra: 0,
       hInstance: w::GetModuleHandleW(std::ptr::null()),
       hIcon: 0, hCursor: 0, hbrBackground: 0, lpszMenuName: std::ptr::null(),
       lpszClassName: cls.as_ptr(), hIconSm: 0,
     };
     w::RegisterClassExW(&wc);
-    let hwnd = w::CreateWindowExW(
-      w::WS_EX_LAYERED | w::WS_EX_TRANSPARENT | w::WS_EX_TOOLWINDOW | w::WS_EX_NOACTIVATE,
-      w::wide("MouseInkTrace").as_ptr(), w::wide("").as_ptr(), w::WS_POPUP,
-      sx, sy, sw, sh, 0, 0, w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut());
-    if hwnd != 0 {
-      // 色键 0x000000 (黑) 全透明，仅绘制线条可见；不透明度用 LWA_ALPHA
-      w::SetLayeredWindowAttributes(hwnd, 0x000000, 255, w::LWA_COLORKEY | w::LWA_ALPHA);
-      w::ShowWindow(hwnd, w::SW_SHOW);
-    }
-    hwnd
+    w::CreateWindowExW(0, w::wide("MouseIncMainHiddenWnd").as_ptr(), w::wide("MouseInc").as_ptr(),
+      w::WS_OVERLAPPEDWINDOW, 0, 0, 0, 0, 0, 0, w::GetModuleHandleW(std::ptr::null()), std::ptr::null_mut())
   }
+}
+
+pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  match msg {
+    WM_EXEC_DEFERRED => { execute_deferred(); 0 }
+    WM_RENDER_TRACE => { crate::osd::render_trace(); 0 }
+    WM_UPDATE_CAPSLOCK | WM_CHECK_IME_STATUS => { crate::osd::update_ime_and_caps(false); 0 }
+    WM_SHOW_CLIPMENU => { crate::clipmenu::show(); 0 }
+    WM_SHOW_ADD_GESTURE => { crate::addgesture::show_last(); 0 }
+    WM_TRAYICON => {
+      if lp as u32 == w::WM_RBUTTONUP { crate::tray::show_menu(); }
+      else if lp as u32 == w::WM_LBUTTONDBLCLK { hidden_tray_show_all(); }
+      0
+    }
+    WM_COMMAND => {
+      match wp & 0xFFFF {
+        ID_TRAY_PAUSE => { set_paused(!is_paused()); crate::tray::update_icon(); }
+        ID_TRAY_RELOAD => { reload_config(); }
+        ID_TRAY_EXIT => { w::PostQuitMessage(0); }
+        ID_TRAY_SETTINGS => { crate::notify::open_settings(); }
+        ID_TRAY_AUTORUN => { crate::miscextra::toggle_autorun(); crate::tray::update_icon(); }
+        ID_TRAY_MANUAL => { crate::actions::open_url("https://docs.shuax.com/MouseInc/"); }
+        _ => {}
+      }
+      0
+    }
+    w::WM_TIMER => {
+      match wp {
+        TIMER_CHECK_IME => { crate::osd::update_ime_and_caps(false); }
+        TIMER_CAPS_UNLOCK => {
+          w::KillTimer(h, TIMER_CAPS_UNLOCK);
+          if crate::osd::caps_lock_on() { crate::osd::send_caps_toggle(); }
+        }
+        _ => {}
+      }
+      0
+    }
+    w::WM_HOTKEY => {
+      let idx = wp as i32 - HOTKEY_BASE;
+      if !is_paused() && idx >= 0 {
+        if let Some(list) = with_config(|c| c.raw.get("Hotkeys").and_then(Value::as_array).cloned()).flatten() {
+          if let Some(item) = list.get(idx as usize) {
+            if item.get("Valid").and_then(Value::as_bool).unwrap_or(true) {
+              if let Some(a) = item.get("Actions").cloned() {
+                let fg = w::GetForegroundWindow();
+                execute_json(a, fg);
+              }
+            }
+          }
+        }
+      }
+      0
+    }
+    w::WM_DESTROY => { w::PostQuitMessage(0); 0 }
+    _ => w::DefWindowProcW(h, msg, wp, lp),
+  }
+}
+
+pub fn reload_config() {
+  let c = Config::load_or_default();
+  set_config(c);
+  register_hotkeys();
+  crate::tray::update_icon();
+  crate::osd::update_ime_and_caps(true);
+}
+
+fn register_hotkeys() {
+  let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+  unsafe { for i in 0..128 { w::UnregisterHotKey(hwnd, HOTKEY_BASE + i); } }
+  if let Some(list) = with_config(|c| c.raw.get("Hotkeys").and_then(Value::as_array).cloned()).flatten() {
+    for (i, item) in list.iter().enumerate().take(128) {
+      let keys = item.get("Keys").and_then(Value::as_str).unwrap_or("");
+      if keys.is_empty() { continue; }
+      let (mods, vk) = actions::parse_hotkey(keys);
+      if vk != 0 { unsafe { w::RegisterHotKey(hwnd, HOTKEY_BASE + i as i32, mods | w::MOD_NOREPEAT, vk as u32); } }
+    }
+  }
+}
+
+pub fn is_window_fullscreen(hwnd: w::HWND) -> bool {
+  unsafe {
+    let root = w::GetAncestor(hwnd, w::GA_ROOT);
+    if root == 0 { return false; }
+    let mut cls = [0u16; 64];
+    w::GetClassNameW(root, cls.as_mut_ptr(), 64);
+    let n = w::lstrlenW(cls.as_ptr()) as usize;
+    let name = String::from_utf16_lossy(&cls[..n]);
+    if name == "Progman" || name == "WorkerW" { return false; }
+    let mut rc = w::RECT::default();
+    if w::GetWindowRect(root, &mut rc) == 0 { return false; }
+    let mon = w::MonitorFromWindow(root, w::MONITOR_DEFAULTTONEAREST);
+    let mut mi = w::MONITORINFO::default();
+    if w::GetMonitorInfoW(mon, &mut mi) == 0 { return false; }
+    rc.left <= mi.rcMonitor.left && rc.top <= mi.rcMonitor.top
+      && rc.right >= mi.rcMonitor.right && rc.bottom >= mi.rcMonitor.bottom
+  }
+}
+
+pub fn window_exe_name(hwnd: w::HWND) -> String {
+  unsafe {
+    let mut pid: u32 = 0;
+    w::GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid == 0 { return String::new(); }
+    let h = w::OpenProcess(0x1000, 0, pid);
+    if h == 0 { return String::new(); }
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let ok = w::QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut size);
+    w::CloseHandle(h);
+    if ok == 0 { return String::new(); }
+    let path = String::from_utf16_lossy(&buf[..size as usize]);
+    path.rsplit('\\').next().unwrap_or("").to_ascii_lowercase()
+  }
+}
+
+pub fn should_bypass_target(hwnd: w::HWND) -> bool {
+  if is_paused() { return true; }
+  let exe = window_exe_name(hwnd);
+  let excluded = with_config(|c| {
+    c.raw.get("Excludes").and_then(Value::as_array).map(|a| {
+      a.iter().filter_map(Value::as_str).any(|x| x.eq_ignore_ascii_case(&exe))
+    }).unwrap_or(false)
+  }).unwrap_or(false);
+  if excluded { return true; }
+  let ignore_fs = with_config(|c| c.get_bool("IgnoreFullScreen", true)).unwrap_or(true);
+  ignore_fs && is_window_fullscreen(hwnd)
+}
+
+fn detect_screen_edge(pt: w::POINT) -> i32 {
+  unsafe {
+    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
+    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
+    if pt.x <= 2 { 0 } else if pt.x >= sw - 3 { 1 } else if pt.y <= 2 { 2 } else if pt.y >= sh - 3 { 3 } else { -1 }
+  }
+}
+
+fn detect_screen_corner(pt: w::POINT) -> i32 {
+  unsafe {
+    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
+    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
+    let l = pt.x <= 2; let r = pt.x >= sw - 3; let t = pt.y <= 2; let b = pt.y >= sh - 3;
+    if l && t { 0 } else if r && t { 1 } else if l && b { 2 } else if r && b { 3 } else { -1 }
+  }
+}
+
+fn record_gesture_geometry(pts: &[w::POINT]) {
+  if pts.is_empty() { return; }
+  let mut st = STATE.lock().unwrap();
+  st.start_geom = pts[0];
+  st.end_geom = *pts.last().unwrap();
+  let mut minx = i32::MAX; let mut miny = i32::MAX; let mut maxx = i32::MIN; let mut maxy = i32::MIN;
+  for p in pts { minx = minx.min(p.x); miny = miny.min(p.y); maxx = maxx.max(p.x); maxy = maxy.max(p.y); }
+  st.rect = w::RECT { left: minx, top: miny, right: maxx, bottom: maxy };
+  st.has_rect = true;
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
+  let hook = MOUSE_HOOK.load(Ordering::SeqCst);
+  if code != w::HC_ACTION { return w::CallNextHookEx(hook, code, wp, lp); }
+  let m = &*(lp as *const w::MSLLHOOKSTRUCT);
+  let msg = wp as u32;
+  let (injecting, paused) = { let st = STATE.lock().unwrap(); (st.injecting_rbutton, is_paused()) };
+  if injecting || (m.flags & w::LLMHF_INJECTED) != 0 { return w::CallNextHookEx(hook, code, wp, lp); }
+  if paused { return w::CallNextHookEx(hook, code, wp, lp); }
+
+  let (gs_open, wheel_switch, start_dist, timeout) = with_config(|c| {
+    let mg = c.raw.get("MouseGesture");
+    let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
+    let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
+    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 5) as i32, gi("Timeout", 1000) as u64)
+  }).unwrap_or((true, true, 5, 1000));
+  let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open, wheel_through, wheel_natural)
+    = with_config(|c| (
+      c.get_bool("FastPaste", true), c.get_bool("AltDrag", true), c.get_bool("WheelAltControl", true),
+      c.get_bool("AutoClip", false), c.get_bool("QuickJump", false),
+      c.raw.get("WheelEdge").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(true),
+      c.raw.get("HotCorner").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false),
+      c.get_bool("WheelThrough", false), c.get_bool("WheelNatural", false)))
+    .unwrap_or((true, true, true, false, false, true, false, false, false));
+
+  let alt_held = (w::GetAsyncKeyState(w::VK_MENU as i32) & 0x8000u16 as i16) != 0;
+  let pt = m.pt;
+
+  if msg == w::WM_LBUTTONDOWN {
+    { let mut st = STATE.lock().unwrap(); st.lbutton_down = true; st.lbutton_start = pt; st.lbutton_tick = now_ms(); }
+    if quick_jump {
+      let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+      if root != 0 { crate::miscextra::try_quick_jump(root); }
+    }
+  } else if msg == w::WM_LBUTTONUP {
+    let (was_down, start, tick, fp) = {
+      let mut st = STATE.lock().unwrap();
+      let wd = st.lbutton_down; st.lbutton_down = false;
+      (wd, st.lbutton_start, st.lbutton_tick, st.fast_paste_triggered)
+    };
+    if auto_clip && was_down && !fp {
+      let dx = (pt.x - start.x) as f64; let dy = (pt.y - start.y) as f64;
+      if (dx*dx + dy*dy).sqrt() > 25.0 && now_ms() - tick > 120 {
+        queue_actions(serde_json::json!([["SendKeys","Ctrl+C","NOACTIVATE"]]), w::GetForegroundWindow());
+      }
+    }
+    STATE.lock().unwrap().fast_paste_triggered = false;
+  }
+
+  if fast_paste {
+    let lb = STATE.lock().unwrap().lbutton_down;
+    if lb && msg == w::WM_RBUTTONDOWN {
+      let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+      if !should_bypass_target(root) {
+        STATE.lock().unwrap().fast_paste_triggered = true;
+        queue_actions(serde_json::json!([["SendKeys","Ctrl+V","NOACTIVATE"]]), root);
+        return 1;
+      }
+    }
+    if msg == w::WM_RBUTTONUP && STATE.lock().unwrap().fast_paste_triggered {
+      STATE.lock().unwrap().fast_paste_triggered = false;
+      return 1;
+    }
+  }
+
+  if alt_held && (alt_drag || wheel_alt) {
+    if msg == w::WM_MBUTTONDOWN {
+      let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+      if !should_bypass_target(root) {
+        let mut st = STATE.lock().unwrap();
+        st.alt_mbutton_down = true; st.alt_mbutton_dragged = false;
+        st.alt_drag_hwnd = root; st.alt_drag_start_pt = pt;
+        let mut rc = w::RECT::default();
+        w::GetWindowRect(root, &mut rc);
+        st.alt_drag_start_rc = rc;
+        return 1;
+      }
+    }
+    if msg == w::WM_MOUSEWHEEL && wheel_alt {
+      let delta = ((m.mouseData >> 16) as i16) as i32;
+      let key = if delta > 0 { "VolumeUp" } else { "VolumeDown" };
+      queue_actions(serde_json::json!([["SendKeys", key]]), w::GetForegroundWindow());
+      return 1;
+    }
+  }
+  {
+    let (down, hwnd, start_pt, start_rc) = {
+      let st = STATE.lock().unwrap();
+      (st.alt_mbutton_down, st.alt_drag_hwnd, st.alt_drag_start_pt, st.alt_drag_start_rc)
+    };
+    if down {
+      if msg == w::WM_MOUSEMOVE {
+        let dx = pt.x - start_pt.x; let dy = pt.y - start_pt.y;
+        let (dist, dragged) = { let st = STATE.lock().unwrap(); (((dx*dx+dy*dy) as f64).sqrt(), st.alt_mbutton_dragged) };
+        if !dragged && dist >= 4.0 { STATE.lock().unwrap().alt_mbutton_dragged = true; }
+        let dragged_now = STATE.lock().unwrap().alt_mbutton_dragged;
+        if dragged_now && alt_drag && hwnd != 0 && w::IsZoomed(hwnd) == 0 {
+          w::SetWindowPos(hwnd, 0, start_rc.left + dx, start_rc.top + dy, 0, 0,
+            w::SWP_NOSIZE | w::SWP_NOZORDER | w::SWP_NOACTIVATE);
+        }
+      } else if msg == w::WM_MBUTTONUP {
+        let dragged = STATE.lock().unwrap().alt_mbutton_dragged;
+        if !dragged && wheel_alt {
+          queue_actions(serde_json::json!([["SendKeys", "VolumeMute"]]), w::GetForegroundWindow());
+        }
+        let mut st = STATE.lock().unwrap();
+        st.alt_mbutton_down = false; st.alt_mbutton_dragged = false; st.alt_drag_hwnd = 0;
+        return 1;
+      }
+    }
+  }
+
+  if gs_open {
+    if msg == w::WM_RBUTTONDOWN {
+      let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+      if !should_bypass_target(root) {
+        let mut st = STATE.lock().unwrap();
+        st.rbutton_down = true; st.gesture_active = false; st.wheel_switched = false;
+        st.trace_render_pending = false;
+        st.down_tick = now_ms(); st.last_move_tick = st.down_tick;
+        st.start_pt = pt; st.target_hwnd = root;
+        st.points.clear(); st.points.push(pt);
+        drop(st);
+        crate::osd::reset_gesture_color();
+        return 1;
+      }
+    } else if msg == w::WM_MOUSEMOVE {
+      let (down, active) = { let st = STATE.lock().unwrap(); (st.rbutton_down, st.gesture_active) };
+      if down {
+        let mut st = STATE.lock().unwrap();
+        if !active {
+          let dx = pt.x - st.start_pt.x; let dy = pt.y - st.start_pt.y;
+          if (dx*dx+dy*dy) as f64 >= (start_dist as f64) * (start_dist as f64) { st.gesture_active = true; }
+        }
+        if st.gesture_active {
+          st.last_move_tick = now_ms();
+          let need_push = match st.points.last() {
+            None => true,
+            Some(last) => { let dx = pt.x - last.x; let dy = pt.y - last.y; ((dx*dx+dy*dy) as f64).sqrt() >= 3.0 }
+          };
+          if need_push { st.points.push(pt); }
+          if !st.trace_render_pending {
+            st.trace_render_pending = true;
+            let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+            if hwnd != 0 { w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0); }
+          }
+        }
+      }
+    } else if msg == w::WM_MOUSEWHEEL && wheel_switch {
+      let (down, active, target) = { let st = STATE.lock().unwrap(); (st.rbutton_down, st.gesture_active, st.target_hwnd) };
+      if down && active {
+        let delta = ((m.mouseData >> 16) as i16) as i32;
+        let sign = if delta > 0 { "WheelSwitchUp" } else { "WheelSwitchDown" };
+        let exe = window_exe_name(target);
+        if let Some(rule) = crate::matchrule::find(sign, &exe) {
+          STATE.lock().unwrap().wheel_switched = true;
+          queue_actions(rule, target);
+          return 1;
+        }
+      }
+    } else if msg == w::WM_RBUTTONUP {
+      let (down, active, wheel_sw, points, target, last_move) = {
+        let mut st = STATE.lock().unwrap();
+        let r = (st.rbutton_down, st.gesture_active, st.wheel_switched, st.points.clone(), st.target_hwnd, st.last_move_tick);
+        st.rbutton_down = false; st.trace_render_pending = false;
+        r
+      };
+      if down {
+        crate::osd::hide_trace();
+        if wheel_sw {
+          let mut st = STATE.lock().unwrap();
+          st.gesture_active = false; st.wheel_switched = false;
+          return 1;
+        }
+        if active {
+          STATE.lock().unwrap().gesture_active = false;
+          let idle = now_ms().saturating_sub(last_move);
+          if timeout == 0 || idle <= timeout {
+            record_gesture_geometry(&points);
+            let add_mode = with_config(|c| c.raw.get("MouseGesture").and_then(|g| g.get("AddMode"))
+              .and_then(Value::as_bool).unwrap_or(false)).unwrap_or(false);
+            if add_mode {
+              crate::addgesture::show(&points);
+            } else {
+              let mi_pts: Vec<crate::ffi::MiPoint> = points.iter().map(|p| crate::ffi::MiPoint { x: p.x, y: p.y }).collect();
+              let (sens, sd) = with_config(|c| (
+                c.raw.get("MouseGesture").and_then(|g| g.get("Sensitive")).and_then(Value::as_i64).unwrap_or(50) as i32,
+                c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(Value::as_i64).unwrap_or(5) as i32))
+                .unwrap_or((50, 5));
+              let gestures = with_config(|c| c.raw.get("Gestures").cloned().unwrap_or(Value::Array(vec![])))
+                .unwrap_or(Value::Array(vec![]));
+              let rec = recognizer::recognize_with_templates(&mi_pts, sens, sd, &gestures);
+              if !rec.sign.is_empty() {
+                let exe = window_exe_name(target);
+                if let Some(rule) = crate::matchrule::find(&rec.sign, &exe) { queue_actions(rule, target); }
+              }
+            }
+          }
+          return 1;
+        }
+        { STATE.lock().unwrap().injecting_rbutton = true; }
+        let mut d = w::INPUT::mouse(w::MOUSEINPUT { dwFlags: w::MOUSEEVENTF_RIGHTDOWN, ..Default::default() });
+        let mut u = w::INPUT::mouse(w::MOUSEINPUT { dwFlags: w::MOUSEEVENTF_RIGHTUP, ..Default::default() });
+        w::SendInput(1, &mut d, std::mem::size_of::<w::INPUT>() as i32);
+        w::SendInput(1, &mut u, std::mem::size_of::<w::INPUT>() as i32);
+        STATE.lock().unwrap().injecting_rbutton = false;
+        return 1;
+      }
+    }
+  }
+
+  if wheel_edge_open && (msg == w::WM_MOUSEWHEEL || msg == w::WM_MBUTTONDOWN) {
+    let edge = detect_screen_edge(pt);
+    if edge >= 0 {
+      let side_key = match edge { 0 => "Left", 1 => "Right", 2 => "Top", _ => "Bottom" };
+      let (valid, rule) = with_config(|c| {
+        let s = c.raw.get("WheelEdge").and_then(|x| x.get(side_key));
+        let v = s.and_then(|x| x.get("Valid")).and_then(Value::as_bool).unwrap_or(false);
+        let key = if msg == w::WM_MOUSEWHEEL {
+          let delta = ((m.mouseData >> 16) as i16) as i32;
+          if delta > 0 { "UpActions" } else { "DownActions" }
+        } else { "PressActions" };
+        (v, s.and_then(|x| x.get(key)).cloned())
+      }).unwrap_or((false, None));
+      if valid {
+        if let Some(a) = rule {
+          if let Some(arr) = a.as_array() {
+            if !arr.is_empty() {
+              let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+              queue_actions(a, root);
+              return 1;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if hot_corner_open && msg == w::WM_MOUSEMOVE {
+    let corner = detect_screen_corner(pt);
+    if corner >= 0 {
+      let (changed, rule) = {
+        let mut st = STATE.lock().unwrap();
+        let changed = st.active_corner != corner;
+        st.active_corner = corner;
+        let key = match corner { 0 => "TopLeft", 1 => "TopRight", 2 => "BottomLeft", _ => "BottomRight" };
+        let r = with_config(|c| {
+          let s = c.raw.get("HotCorner").and_then(|x| x.get(key));
+          let v = s.and_then(|x| x.get("Valid")).and_then(Value::as_bool).unwrap_or(false);
+          if v { s.and_then(|x| x.get("Actions")).cloned() } else { None }
+        }).unwrap_or(None);
+        (changed, r)
+      };
+      if changed { if let Some(a) = rule { queue_actions(a, w::GetForegroundWindow()); } }
+    } else { STATE.lock().unwrap().active_corner = -1; }
+  }
+
+  if msg == w::WM_MOUSEWHEEL && !STATE.lock().unwrap().rbutton_down {
+    let mut delta = ((m.mouseData >> 16) as i16) as i32;
+    if wheel_natural { delta = -delta; }
+    if wheel_through {
+      let under = w::WindowFromPoint(pt);
+      let fg = w::GetForegroundWindow();
+      if under != 0 && under != fg {
+        let keys = key_mods_state();
+        let wp_new = ((keys as isize) << 16) | (delta as isize & 0xFFFF);
+        let lp_new = ((pt.y as isize) << 16) | (pt.x as isize & 0xFFFF);
+        w::PostMessageW(under, w::WM_MOUSEWHEEL, wp_new as usize, lp_new);
+        return 1;
+      }
+    } else if wheel_natural {
+      let keys = key_mods_state();
+      let wp_new = ((keys as isize) << 16) | (delta as isize & 0xFFFF);
+      let lp_new = ((pt.y as isize) << 16) | (pt.x as isize & 0xFFFF);
+      w::PostMessageW(w::GetForegroundWindow(), w::WM_MOUSEWHEEL, wp_new as usize, lp_new);
+      return 1;
+    }
+  }
+
+  w::CallNextHookEx(hook, code, wp, lp)
+}
+
+fn key_mods_state() -> u32 {
+  let mut m = 0u32;
+  unsafe {
+    if (w::GetAsyncKeyState(w::VK_CONTROL as i32) & 0x8000u16 as i16) != 0 { m |= 0x0008; }
+    if (w::GetAsyncKeyState(w::VK_SHIFT as i32) & 0x8000u16 as i16) != 0 { m |= 0x0004; }
+  }
+  m
+}
+
+unsafe extern "system" fn kbd_proc(code: i32, wp: usize, lp: isize) -> isize {
+  let hook = KBD_HOOK.load(Ordering::SeqCst);
+  if code != w::HC_ACTION { return w::CallNextHookEx(hook, code, wp, lp); }
+  let k = &*(lp as *const w::KBDLLHOOKSTRUCT);
+  if (k.flags & w::LLKHF_INJECTED) != 0 || is_paused() { return w::CallNextHookEx(hook, code, wp, lp); }
+  let msg = wp as u32;
+  let vk = k.vkCode;
+
+  if msg == w::WM_KEYDOWN || msg == w::WM_SYSKEYDOWN {
+    let (key_sound, key_idx, clip_open) = with_config(|c| (
+      c.get_bool("KeySound", false), c.get_int("KeySoundIndex", 0),
+      c.raw.get("ClipboardManager").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false)))
+      .unwrap_or((false, 0, false));
+    if key_sound { crate::sound::play_key(key_idx); }
+
+    if vk == 'C' as u32 && (w::GetAsyncKeyState(w::VK_CONTROL as i32) & 0x8000u16 as i16) != 0 && clip_open {
+      let now = now_ms();
+      let mut st = STATE.lock().unwrap();
+      if now.saturating_sub(st.last_ctrl_c_tick) <= 450 {
+        st.last_ctrl_c_tick = 0;
+        drop(st);
+        let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+        if hwnd != 0 { w::PostMessageW(hwnd, WM_SHOW_CLIPMENU, 0, 0); }
+      } else { st.last_ctrl_c_tick = now; }
+    }
+
+    let (kc_open, ignore_single, fade) = with_config(|c| {
+      let kc = c.raw.get("Keycast");
+      (kc.and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false),
+       kc.and_then(|x| x.get("IgnoreSingle")).and_then(Value::as_bool).unwrap_or(false),
+       kc.and_then(|x| x.get("Fade")).and_then(Value::as_i64).unwrap_or(5))
+    }).unwrap_or((false, false, 5));
+    if kc_open {
+      let is_mod = matches!(vk as u16,
+        w::VK_CONTROL | w::VK_SHIFT | w::VK_MENU | w::VK_LWIN | w::VK_RWIN
+        | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5);
+      if !is_mod {
+        let has_mod = (w::GetAsyncKeyState(w::VK_CONTROL as i32) & 0x8000u16 as i16) != 0
+          || (w::GetAsyncKeyState(w::VK_SHIFT as i32) & 0x8000u16 as i16) != 0
+          || (w::GetAsyncKeyState(w::VK_MENU as i32) & 0x8000u16 as i16) != 0
+          || (w::GetAsyncKeyState(w::VK_LWIN as i32) & 0x8000u16 as i16) != 0
+          || (w::GetAsyncKeyState(w::VK_RWIN as i32) & 0x8000u16 as i16) != 0;
+        if !ignore_single || has_mod {
+          let chord = crate::osd::key_chord_text(vk as u16, k.scanCode as u16, (k.flags & w::LLKHF_EXTENDED) != 0);
+          crate::osd::show_keycast(&chord, (fade.max(1) as u32) * 400);
+        }
+      }
+    }
+
+    if vk == w::VK_CAPITAL as u32 {
+      let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+      if hwnd != 0 { w::PostMessageW(hwnd, WM_UPDATE_CAPSLOCK, 0, 0); }
+    } else if vk == w::VK_ESCAPE as u32 {
+      let caps_unlock = with_config(|c| c.get_bool("CapsUnlock", false)).unwrap_or(false);
+      if caps_unlock && crate::osd::caps_lock_on() {
+        crate::osd::send_caps_toggle();
+        let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+        if hwnd != 0 { w::PostMessageW(hwnd, WM_UPDATE_CAPSLOCK, 0, 0); }
+      }
+    }
+  } else if msg == w::WM_KEYUP || msg == w::WM_SYSKEYUP {
+    if vk == w::VK_CAPITAL as u32 {
+      let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+      if hwnd != 0 { w::PostMessageW(hwnd, WM_UPDATE_CAPSLOCK, 0, 0); }
+    }
+  }
+  w::CallNextHookEx(hook, code, wp, lp)
+}
+
+pub fn adjust_brightness(dir: &str) {
+  let cur = {
+    let mut st = STATE.lock().unwrap();
+    let c = match dir.to_ascii_lowercase().as_str() {
+      "up" => (st.brightness + 10).min(100),
+      "down" => (st.brightness - 10).max(0),
+      _ => 100,
+    };
+    st.brightness = c;
+    c
+  };
+  apply_gamma(cur);
+}
+
+fn apply_gamma(pct: i32) {
+  unsafe {
+    let factor = (pct.clamp(10, 100) as f64) / 100.0;
+    let mut ramp = [0u16; 256 * 3];
+    for i in 0..256 {
+      let v = ((i as f64) * 256.0 * factor).clamp(0.0, 65535.0) as u16;
+      ramp[i] = v; ramp[256 + i] = v; ramp[512 + i] = v;
+    }
+    let hdc = w::GetDC(0);
+    w::SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const core::ffi::c_void);
+    w::ReleaseDC(0, hdc);
+  }
+}
+
+fn restore_brightness() {
+  let changed = { let mut st = STATE.lock().unwrap(); if st.brightness != 100 { st.brightness = 100; true } else { false } };
+  if changed { apply_gamma(100); }
 }
