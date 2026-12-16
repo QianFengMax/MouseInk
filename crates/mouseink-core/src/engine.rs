@@ -217,10 +217,12 @@ fn create_main_window() -> w::HWND {
     crate::engine::main_wndproc(h, msg, wp, lp)
   }
   unsafe {
-    // 所有 wide() 必须绑定具名变量（临时 Vec 释放会造成悬垂指针）
+    // 所有宽字符串绑定到具名变量（临时 Vec 释放 = 悬垂指针）
     let cls_name = w::wide("MouseIncMainHiddenWnd");
     let win_title = w::wide("MouseInc");
-    let hinst = module_handle();
+    // 关键：.NET 宿主进程里，hInstance 必须用宿主 exe 句柄（GetModuleHandleW(NULL)），
+    // 用 DLL 句柄会让 CreateWindowExW 失败且不设错误码。
+    let hinst = w::GetModuleHandleW(std::ptr::null());
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
       style: 0,
@@ -238,26 +240,21 @@ fn create_main_window() -> w::HWND {
     w::SetLastError(0);
     let atom = w::RegisterClassExW(&wc);
     let err_reg = w::GetLastError();
-    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={err_reg} cls={:?}", cls_name));
-    // 若注册失败且不是"已存在"，直接返回
-    if atom == 0 && err_reg != 1410 { // 1410 = ERROR_CLASS_ALREADY_EXISTS
-      log_start(&format!("create_main_window: register failed hard err={err_reg}"));
-      return 0;
-    }
+    log_start(&format!("create_main_window: RegisterClassEx atom={atom} err={err_reg} hinst={hinst}"));
 
-    // 用 WS_POPUP 创建 0 尺寸隐藏消息窗口（WS_OVERLAPPEDWINDOW 在 0 尺寸时可能异常）
     w::SetLastError(0);
     let hwnd = w::CreateWindowExW(
       0,
       cls_name.as_ptr(),
       win_title.as_ptr(),
       w::WS_POPUP,
-      0, 0, 0, 0,
+      0, 0, 128, 128,
       0, 0,
       hinst,
       std::ptr::null_mut(),
     );
-    log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={}", w::GetLastError()));
+    let err_create = w::GetLastError();
+    log_start(&format!("create_main_window: CreateWindowEx hwnd={hwnd} err={err_create}"));
     hwnd
   }
 }
