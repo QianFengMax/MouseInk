@@ -12,6 +12,7 @@ on:
 jobs:
   analyze:
     runs-on: windows-2022
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -34,12 +35,6 @@ jobs:
           Write-Output "SAMPLE_SHA256=$((Get-FileHash Sample/MouseInc.exe -Algorithm SHA256).Hash.ToLower())"
           Write-Output "SAMPLE_VERSION=$($f.VersionInfo.FileVersion)"
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -52,6 +47,19 @@ jobs:
           python .github/scripts/extract_pe_resources.py Sample/MouseInc.exe Out
           Get-ChildItem Out | Select-Object Name,Length | Format-Table -AutoSize
 
+      - name: Install JDK 25 (manual, avoids setup-java version gaps)
+        shell: pwsh
+        run: |
+          $meta = Invoke-RestMethod 'https://api.adoptium.net/v3/assets/latest/25/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
+          $pkg = $meta[0].binary.package.link
+          Write-Output "JDK_URL=$pkg"
+          Invoke-WebRequest -Uri $pkg -OutFile jdk25.zip -TimeoutSec 1800 -UseBasicParsing
+          Expand-Archive jdk25.zip -DestinationPath C:\Jdk
+          $jdk = (Get-ChildItem C:\Jdk -Directory | Select-Object -First 1).FullName
+          Write-Output "JDK_HOME=$jdk"
+          & "$jdk\bin\java.exe" -version 2>&1
+          "JAVA_HOME=$jdk" >> $env:GITHUB_ENV
+
       - name: Install Ghidra 12.2
         shell: pwsh
         run: |
@@ -61,9 +69,8 @@ jobs:
           $g = (Get-ChildItem C:\Tools -Directory -Filter 'ghidra_*' | Select-Object -First 1).FullName
           Write-Output "GHIDRA=$g"
           "GHIDRA_INSTALL_DIR=$g" >> $env:GITHUB_ENV
-          Get-ChildItem "$g\Ghidra\Features\Decompiler\os" -Directory | Select-Object -ExpandProperty Name
 
-      - name: Ghidra full decompile
+      - name: Ghidra full decompile (all functions)
         shell: pwsh
         run: |
           $g = $env:GHIDRA_INSTALL_DIR
@@ -71,12 +78,21 @@ jobs:
           $proj = (Resolve-Path ".").Path + "\ghidraproj"
           New-Item -ItemType Directory -Force -Path $proj | Out-Null
           $env:EXPORT_DIR = (Resolve-Path "Out").Path
-          & "$g\support\analyzeHeadless.bat" $proj MouseIncProj -import (Resolve-Path "Sample/MouseInc.exe").Path -scriptPath $scriptDir -postScript ExportAllDecompiled.java -deleteProject 2>&1 | Tee-Object -FilePath Out/ghidra.log | Select-Object -Last 40
+          & "$g\support\analyzeHeadless.bat" $proj MouseIncProj -import (Resolve-Path "Sample/MouseInc.exe").Path -scriptPath $scriptDir -postScript ExportAllDecompiled.java -deleteProject 2>&1 | Tee-Object -FilePath Out/ghidra.log
           Get-ChildItem Out | Select-Object Name,Length | Format-Table -AutoSize
+
+      - name: Bundle analysis results
+        shell: pwsh
+        run: |
+          $stamp = Get-Date -Format 'yyyyMMdd'
+          Compress-Archive -Path Out\* -DestinationPath "MouseInc-analysis-$stamp.zip" -Force
+          Write-Output "ZIP=$((Get-Item "MouseInc-analysis-$stamp.zip").Length)"
 
       - name: Upload analysis artifacts
         uses: actions/upload-artifact@v4
         with:
           name: MouseInc-REA-analysis
-          path: Out/
+          path: |
+            Out/
+            MouseInc-analysis-*.zip
           if-no-files-found: error
