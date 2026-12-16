@@ -129,24 +129,71 @@ pub fn execute_json(v: Value, target: w::HWND) {
 
 pub fn start() -> Result<(), ()> {
   if RUNNING.swap(true, Ordering::SeqCst) { return Ok(()); }
+
+  // 诊断日志（写到 exe 同目录 core.log）
+  let log = |msg: &str| {
+    if let Ok(exe) = std::env::current_exe() {
+      if let Some(dir) = exe.parent() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core.log")) {
+          let _ = writeln!(f, "{} {}", now_ms(), msg);
+        }
+      }
+    }
+  };
+  log("start: begin");
+
   HOOK_TID.store(unsafe { w::GetCurrentThreadId() } as i32, Ordering::SeqCst);
+
   let hwnd = create_main_window();
+  log(&format!("start: main_hwnd={hwnd}"));
   if hwnd == 0 { RUNNING.store(false, Ordering::SeqCst); return Err(()); }
   MAIN_HWND.store(hwnd, Ordering::SeqCst);
+
   crate::osd::init();
+  log("start: osd init done");
   crate::tray::update_icon();
-  let mh = unsafe { w::SetWindowsHookExW(w::WH_MOUSE_LL, Some(mouse_proc), w::GetModuleHandleW(std::ptr::null()), 0) };
-  let kh = unsafe { w::SetWindowsHookExW(w::WH_KEYBOARD_LL, Some(kbd_proc), w::GetModuleHandleW(std::ptr::null()), 0) };
+  log("start: tray done");
+
+  // WH_MOUSE_LL / WH_KEYBOARD_LL 需要提供本模块句柄（DLL 场景下 GetModuleHandleW(null) 返回宿主 exe）
+  let hmod = module_handle();
+  let mh = unsafe { w::SetWindowsHookExW(w::WH_MOUSE_LL, Some(mouse_proc), hmod, 0) };
+  let kh = unsafe { w::SetWindowsHookExW(w::WH_KEYBOARD_LL, Some(kbd_proc), hmod, 0) };
+  log(&format!("start: hooks mouse={mh} kbd={kh} err={}", unsafe { w::GetLastError() }));
   MOUSE_HOOK.store(mh, Ordering::SeqCst);
   KBD_HOOK.store(kh, Ordering::SeqCst);
-  if mh == 0 { RUNNING.store(false, Ordering::SeqCst); return Err(()); }
-  register_hotkeys();
-  unsafe { w::SetTimer(hwnd, TIMER_CHECK_IME, 100, std::ptr::null_mut()); }
-  let mut msg = w::MSG::default();
-  while unsafe { w::GetMessageW(&mut msg, 0, 0, 0) } > 0 {
-    unsafe { w::TranslateMessage(&msg); w::DispatchMessageW(&msg); }
+  if mh == 0 {
+    RUNNING.store(false, Ordering::SeqCst);
+    return Err(());
   }
+
+  register_hotkeys();
+  log("start: hotkeys done");
+  unsafe { w::SetTimer(hwnd, TIMER_CHECK_IME, 100, std::ptr::null_mut()); }
+
+  log("start: entering message loop");
+  let mut msg = w::MSG::default();
+  loop {
+    let r = unsafe { w::GetMessageW(&mut msg, 0, 0, 0) };
+    if r == 0 || r == -1 { break; }
+    unsafe { w::TranslateMessage(&msg); w::DispatchMessageW(&mut msg); }
+  }
+  log("start: message loop exited");
   Ok(())
+}
+
+/// 取本模块（DLL）句柄，供低层钩子使用
+fn module_handle() -> w::HINSTANCE {
+  unsafe {
+    // 用一个本模块内的函数地址反查模块
+    let addr = module_handle as usize as *const u16;
+    let mut hmod: w::HMODULE = 0;
+    if w::GetModuleHandleExW(0x00000004 /*GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS*/ | 0x00000002 /*UNCHANGED_REFCOUNT*/,
+      addr, &mut hmod) != 0 {
+      return hmod;
+    }
+    w::GetModuleHandleW(std::ptr::null())
+  }
 }
 
 pub fn stop() {

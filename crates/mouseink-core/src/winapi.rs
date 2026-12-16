@@ -398,6 +398,7 @@ extern "system" {
 extern "system" {
   pub fn GetCurrentThreadId() -> u32;
   pub fn GetModuleHandleW(lpModuleName: *const u16) -> HMODULE;
+  pub fn GetModuleHandleExW(dwFlags: u32, lpModuleName: *const u16, phModule: *mut HMODULE) -> i32;
   pub fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> isize;
   pub fn GlobalLock(hMem: isize) -> *mut c_void;
   pub fn GlobalUnlock(hMem: isize) -> i32;
