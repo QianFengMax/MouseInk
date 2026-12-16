@@ -18,7 +18,7 @@ public sealed class ActionService
             internalCmd: HandleInternal,
             capture: HandleCapture,
             error: (code, msg) => System.Diagnostics.Debug.WriteLine($"[core:{code}] {msg}"));
-        CoreApi.Start();
+        System.Threading.Tasks.Task.Run(() => CoreApi.Start());
     }
 
     public void Execute(JsonArray actions) => CoreApi.ExecuteAction(actions.ToJsonString());
@@ -31,20 +31,22 @@ public sealed class ActionService
             try
             {
                 using var doc = JsonDocument.Parse(json);
-                var arr = doc.RootElement.EnumerateArray().ToArray();
-                if (arr.Length == 0) return;
+                var en = doc.RootElement.EnumerateArray();
+                var arr = new System.Collections.Generic.List<JsonElement>();
+                foreach (var e in en) arr.Add(e);
+                if (arr.Count == 0) return;
                 var cmd = arr[0].GetString() ?? "";
                 switch (cmd.ToLowerInvariant())
                 {
                     case "settings": App.OpenSettings(); break;
                     case "exit": Environment.Exit(0); break;
                     case "pause": {
-                        var val = arr.Length > 1 && bool.TryParse(arr[1].GetString(), out var b) ? b : true;
+                        var val = arr.Count > 1 && bool.TryParse(arr[1].GetString(), out var b) ? b : true;
                         CoreApi.mi_pause(val ? 1 : 0); break;
                     }
                     case "showtips": {
-                        var title = arr.Length > 1 ? arr[1].GetString() ?? "" : "";
-                        var text = arr.Length > 2 ? arr[2].GetString() ?? "" : title;
+                        var title = arr.Count > 1 ? arr[1].GetString() ?? "" : "";
+                        var text = arr.Count > 2 ? arr[2].GetString() ?? "" : title;
                         App.ShowNotice(title, text); break;
                     }
                     case "reload": App.Config.Load(); break;

@@ -7,7 +7,7 @@ namespace MouseInk.App.Views;
 /// <summary>设置页通用行：标题 + 说明 + 右侧控件。</summary>
 public sealed class SettingRow : Grid
 {
-    public SettingRow(string title, string desc, UIElement control)
+    public SettingRow(string title, string desc, FrameworkElement control)
     {
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
