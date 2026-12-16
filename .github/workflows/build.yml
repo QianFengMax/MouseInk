@@ -40,12 +40,9 @@ jobs:
           msbuild app/MouseInk.App/MouseInk.App.csproj /t:Build /restore /p:Configuration=Release /p:Platform=${{ matrix.arch }} /m
           $dir = "app/MouseInk.App/bin/${{ matrix.arch }}/Release/net8.0-windows10.0.19041.0"
           if (Test-Path $dir) {
-            Get-ChildItem $dir -Recurse -File | ForEach-Object {
-              $rel = $_.FullName.Substring($dir.Length).TrimStart('\')
-              $dest = Join-Path Dist $rel
-              New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-              Copy-Item $_.FullName $dest -Force
-            }
+            Copy-Item "$dir\*" Dist -Recurse -Force
+          } else {
+            throw "Build output not found at $dir"
           }
 
       - name: Upload artifact
