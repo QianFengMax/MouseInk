@@ -1,0 +1,52 @@
+<Page x:Class="MouseInk.App.Views.GesturePage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+            <TextBlock Text="鼠标手势" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="按住鼠标右键画出轨迹，松开后执行绑定的动作" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,0,14"/>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="基本" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwOpen" Header="启用鼠标手势" Toggled="SwOpen_Toggled"/>
+                    <ToggleSwitch x:Name="SwWheel" Header="按住右键时滚轮切换标签" Toggled="SwWheel_Toggled"/>
+                    <ToggleSwitch x:Name="SwRestore" Header="手势失效时还原鼠标事件" Toggled="SwRestore_Toggled"/>
+                    <ToggleSwitch x:Name="SwAddMode" Header="未识别时进入手势添加模式" Toggled="SwAddMode_Toggled"/>
+                    <Grid Margin="0,8,0,0" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <NumberBox x:Name="NumDistance" Header="触发距离 (像素)" Minimum="1" Maximum="200" SpinButtonPlacementMode="Inline" ValueChanged="NumDistance_ValueChanged"/>
+                        <NumberBox Grid.Column="1" x:Name="NumTimeout" Header="手势超时 (毫秒)" Minimum="100" Maximum="10000" SpinButtonPlacementMode="Inline" ValueChanged="NumTimeout_ValueChanged"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="轨迹绘制" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwDrawTrace" Header="绘制鼠标轨迹" Toggled="SwDrawTrace_Toggled"/>
+                    <ToggleSwitch x:Name="SwDrawResult" Header="绘制识别结果" Toggled="SwDrawResult_Toggled"/>
+                    <ToggleSwitch x:Name="SwArrow" Header="绘制轨迹箭头" Toggled="SwArrow_Toggled"/>
+                    <Grid Margin="0,8,0,0" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <NumberBox x:Name="NumWidth" Header="轨迹宽度" Minimum="1" Maximum="20" SpinButtonPlacementMode="Inline" ValueChanged="NumWidth_ValueChanged"/>
+                        <NumberBox Grid.Column="1" x:Name="NumFont" Header="字体大小" Minimum="8" Maximum="72" SpinButtonPlacementMode="Inline" ValueChanged="NumFont_ValueChanged"/>
+                        <NumberBox Grid.Column="2" x:Name="NumOffset" Header="结果偏移" Minimum="0" Maximum="100" SpinButtonPlacementMode="Inline" ValueChanged="NumOffset_ValueChanged"/>
+                    </Grid>
+                    <Grid Margin="0,8,0,0" ColumnSpacing="12">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtDrawColor" Header="轨迹颜色" TextChanged="TxtDrawColor_TextChanged"/>
+                        <TextBox Grid.Column="1" x:Name="TxtFailColor" Header="识别失败颜色" TextChanged="TxtFailColor_TextChanged"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="识别" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <NumberBox x:Name="NumSensitive" Header="识别灵敏度 (0 - 100，越高越宽松)" Minimum="0" Maximum="100" SpinButtonPlacementMode="Inline" ValueChanged="NumSensitive_ValueChanged" HorizontalAlignment="Left" Width="300"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,14 @@
+_ref/
+target/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.aps
+*.pdb
+*.ilk
+*.exp
+*.lib
+/Dist/
+*.zip

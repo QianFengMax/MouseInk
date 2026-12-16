@@ -1,0 +1,60 @@
+<Window
+    x:Class="MouseInk.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="MouseInk 设置" Width="1060" Height="720"
+    MinWidth="820" MinHeight="560">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Border Grid.Row="0" Height="48" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}"
+                BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <Grid Padding="20,0">
+                <TextBlock Text="MouseInk" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock x:Name="VersionText" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+            </Grid>
+        </Border>
+        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed"
+                        PaneDisplayMode="Left" SelectionChanged="Nav_SelectionChanged"
+                        IsSettingsVisible="False" Loaded="Nav_Loaded">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="常规" Tag="General" Icon="Setting"/>
+                <NavigationViewItem Content="鼠标手势" Tag="Gesture">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE96E;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="边缘滚动" Tag="Edge">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9E9;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="触发角" Tag="Corner">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F6;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="全局热键" Tag="Hotkey">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE92E;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="复制增强" Tag="Copy">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8C8;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="按键回显" Tag="Keycast">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE974;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="手势列表" Tag="List">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A0;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="按程序定制" Tag="CustomMatch">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE9F5;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="排除列表" Tag="Exclude">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7BA;"/></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="关于" Tag="About" Icon="Help"/>
+            </NavigationView.MenuItems>
+            <Frame x:Name="ContentFrame" Padding="24,18,24,18"/>
+        </NavigationView>
+    </Grid>
+</Window>

@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      matrix:
+        arch: [x64, arm64]
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+
+      - name: Build Rust core
+        shell: pwsh
+        run: |
+          $target = "${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}"
+          cargo build --release --manifest-path crates/mouseink-core/Cargo.toml --target $target
+          New-Item -ItemType Directory -Force -Path Dist | Out-Null
+          Copy-Item "crates/mouseink-core/target/$target/release/mouseink_core.dll" Dist/
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build WinUI 3 app
+        shell: pwsh
+        run: |
+          msbuild app/MouseInk.App/MouseInk.App.csproj /t:Build /p:Configuration=Release /p:Platform=${{ matrix.arch }} /m
+          $dir = "app/MouseInk.App/bin/${{ matrix.arch }}/Release"
+          Get-ChildItem $dir -Recurse -Filter *.exe | ForEach-Object { Copy-Item $_.FullName Dist -Force }
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MouseInk-${{ matrix.arch }}
+          path: Dist/
+          if-no-files-found: error

@@ -1,0 +1,59 @@
+<Page x:Class="MouseInk.App.Views.GeneralPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+            <StackPanel.ChildrenTransitions>
+                <TransitionCollection/>
+            </StackPanel.ChildrenTransitions>
+            <TextBlock Text="常规" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBlock Text="基础行为与系统增强，修改后立即生效" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="0,0,0,14"/>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="系统" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwShowTray" Header="显示托盘图标" Toggled="SwShowTray_Toggled"/>
+                    <ToggleSwitch x:Name="SwIgnoreFull" Header="忽略全屏程序" Toggled="SwIgnoreFull_Toggled"/>
+                    <ToggleSwitch x:Name="SwAdmin" Header="以管理员权限运行" Toggled="SwAdmin_Toggled"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0" Spacing="8">
+                        <TextBlock Text="界面语言" VerticalAlignment="Center" Width="110"/>
+                        <ComboBox x:Name="CbLang" Width="180" SelectionChanged="CbLang_SelectionChanged">
+                            <ComboBoxItem Content="跟随系统"/>
+                            <ComboBoxItem Content="简体中文"/>
+                            <ComboBoxItem Content="繁體中文"/>
+                            <ComboBoxItem Content="English"/>
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="鼠标增强" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwAltDrag" Header="Alt + 左键拖动窗口" Toggled="SwAltDrag_Toggled"/>
+                    <ToggleSwitch x:Name="SwWheelAlt" Header="Alt + 滚轮调节音量（按下滚轮静音）" Toggled="SwWheelAlt_Toggled"/>
+                    <ToggleSwitch x:Name="SwWheelThrough" Header="滚轮穿透" Toggled="SwWheelThrough_Toggled"/>
+                    <ToggleSwitch x:Name="SwWheelNatural" Header="自然滚动（反转滚轮方向）" Toggled="SwWheelNatural_Toggled"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="剪切板与按键" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwAutoClip" Header="选中文字自动复制" Toggled="SwAutoClip_Toggled"/>
+                    <ToggleSwitch x:Name="SwFastPaste" Header="按住左键点击右键快速粘贴" Toggled="SwFastPaste_Toggled"/>
+                    <ToggleSwitch x:Name="SwKeySound" Header="按键音效" Toggled="SwKeySound_Toggled"/>
+                    <ToggleSwitch x:Name="SwVolSound" Header="音量调节音效" Toggled="SwVolSound_Toggled"/>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardBackground}" Padding="16" Margin="0,0,0,12">
+                <StackPanel>
+                    <TextBlock Text="大写锁定" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="SwCapsLed" Header="屏幕右上角显示大写锁定状态" Toggled="SwCapsLed_Toggled"/>
+                    <ToggleSwitch x:Name="SwCapsUnlock" Header="30 秒后自动关闭大写锁定" Toggled="SwCapsUnlock_Toggled"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
