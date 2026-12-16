@@ -32,10 +32,16 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
 
 #[no_mangle] pub unsafe extern "C" fn mi_init(config_json: *const c_char) -> i32 {
   let json = cstr(config_json);
-  match Config::from_json(&json) {
-    Ok(cfg) => { engine::set_config(cfg); 0 }
-    Err(_) => -1,
-  }
+  // 输入为空/无效（首次运行）时回落到完整默认配置
+  let cfg = match Config::from_json(&json) {
+    Ok(c) if c.raw.as_object().map(|o| o.len() > 0).unwrap_or(false) => c,
+    Ok(_) => Config::load_or_default(),
+    Err(_) => Config::default(),
+  };
+  // 合并后立即落盘，确保配置文件存在且完整（原版行为：不存在则释放默认配置）
+  let _ = cfg.save();
+  engine::set_config(cfg);
+  0
 }
 
 #[no_mangle] pub unsafe extern "C" fn mi_set_callbacks(cbs: *const MiCallbacks) {
