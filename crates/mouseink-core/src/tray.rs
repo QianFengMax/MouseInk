@@ -108,6 +108,7 @@ pub struct MenuItem {
   pub text: Vec<u16>,
   pub checked: bool,
   pub enabled: bool,
+  pub is_separator: bool,
 }
 
 static MENU_FONT: AtomicIsize = AtomicIsize::new(0);
@@ -146,6 +147,10 @@ unsafe fn menu_font(hwnd: w::HWND) -> (w::HGDIOBJ, i32) {
 pub fn measure_item(hwnd: w::HWND, item: &MenuItem) -> (u32, u32) {
   unsafe {
     let (font, dpi) = menu_font(hwnd);
+    // 分隔线：自绘为一条细线，高度很小
+    if item.is_separator {
+      return (scale(150, dpi) as u32, scale(9, dpi) as u32);
+    }
     let hdc = w::GetDC(hwnd);
     if hdc == 0 {
       return (scale(160, dpi) as u32, scale(26, dpi) as u32);
@@ -169,6 +174,24 @@ pub fn measure_item(hwnd: w::HWND, item: &MenuItem) -> (u32, u32) {
 pub fn draw_item(hwnd: w::HWND, dis: &w::DRAWITEMSTRUCT, item: &MenuItem) {
   unsafe {
     let dark = crate::darkmode::is_dark();
+    if item.is_separator {
+      let (_, dpi) = menu_font(hwnd);
+      let bg = if dark { rgb(43, 43, 43) } else { rgb(249, 249, 249) };
+      let brush = w::CreateSolidBrush(bg);
+      w::FillRect(dis.hDC, &dis.rcItem, brush);
+      w::DeleteObject(brush);
+      let line_color = if dark { rgb(74, 74, 74) } else { rgb(200, 200, 200) };
+      let pen = w::CreatePen(w::PS_SOLID, 1, line_color);
+      let oldpen = w::SelectObject(dis.hDC, pen);
+      let y = (dis.rcItem.top + dis.rcItem.bottom) / 2;
+      let left = dis.rcItem.left + scale(12, dpi);
+      let right = dis.rcItem.right - scale(12, dpi);
+      w::MoveToEx(dis.hDC, left, y, std::ptr::null_mut());
+      w::LineTo(dis.hDC, right, y);
+      w::SelectObject(dis.hDC, oldpen);
+      w::DeleteObject(pen);
+      return;
+    }
     let selected = (dis.itemState & w::ODS_SELECTED) != 0;
     let (bg, fg) = if !item.enabled {
       if dark { (rgb(43, 43, 43), rgb(130, 130, 130)) } else { (rgb(249, 249, 249), rgb(150, 150, 150)) }
@@ -226,16 +249,19 @@ pub fn show_menu() {
     let mut keep: Vec<Box<MenuItem>> = Vec::new();
 
     let mut add = |id: usize, text: &str, checked: bool, enabled: bool| {
-      let item = Box::new(MenuItem { text: w::wide(text), checked, enabled });
+      let item = Box::new(MenuItem { text: w::wide(text), checked, enabled, is_separator: false });
       let data = &*item as *const MenuItem as *const u16;
       keep.push(item);
       let mut flags = w::MF_OWNERDRAW;
       if !enabled { flags |= w::MF_GRAYED; }
       w::AppendMenuW(menu, flags, id, data);
     };
+    // 自绘分隔线：避免系统 MF_SEPARATOR 在自绘菜单里被拉成一条大空白带
     let sep = || {
-      let empty = w::wide("");
-      w::AppendMenuW(menu, w::MF_SEPARATOR, 0, empty.as_ptr());
+      let item = Box::new(MenuItem { text: w::wide(""), checked: false, enabled: true, is_separator: true });
+      let data = &*item as *const MenuItem as *const u16;
+      keep.push(item);
+      w::AppendMenuW(menu, w::MF_OWNERDRAW, 0, data);
     };
 
     add(engine::ID_TRAY_AUTORUN, "开机启动(&A)", autorun, true);

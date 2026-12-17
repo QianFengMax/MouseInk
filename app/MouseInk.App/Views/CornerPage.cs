@@ -46,16 +46,27 @@ public sealed class CornerPage : Page
 
     private static UIElement BuildCornerCard(string key, string label, JsonObject slot)
     {
-        var stack = new StackPanel { Spacing = 10 };
+        var body = new StackPanel { Spacing = 10 };
         var head = new Grid { ColumnSpacing = 8 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(new TextBlock { Text = label, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var validSw = new ToggleSwitch { IsOn = EdgePage.GetBool(slot, "Valid", true), MinWidth = 0, OnContent = "启用", OffContent = "停用", VerticalAlignment = VerticalAlignment.Center };
         validSw.Toggled += (_, _) => { slot["Valid"] = JsonValue.Create(validSw.IsOn); App.Config.Save(); };
         Grid.SetColumn(validSw, 1);
         head.Children.Add(validSw);
-        stack.Children.Add(head);
+
+        // 右侧展开箭头（默认收起）
+        var chevron = new Button
+        {
+            Content = "▸", FontSize = 12, MinWidth = 0, Padding = new Thickness(8, 2, 8, 2),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(chevron, 2);
+        head.Children.Add(chevron);
 
         var nameRow = new Grid { ColumnSpacing = 8 };
         nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
@@ -65,12 +76,24 @@ public sealed class CornerPage : Page
         nameBox.TextChanged += (_, _) => { slot["Name"] = JsonValue.Create(nameBox.Text); App.Config.Save(); };
         Grid.SetColumn(nameBox, 1);
         nameRow.Children.Add(nameBox);
-        stack.Children.Add(nameRow);
+        body.Children.Add(nameRow);
 
         var arr = EdgePage.AsActionArray(slot, "Actions");
-        stack.Children.Add(new TextBlock { Text = "移动到该角落时执行", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        stack.Children.Add(ActionEditor.Build(arr, _ => App.Config.Save()));
+        body.Children.Add(new TextBlock { Text = "移动到该角落时执行", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        body.Children.Add(ActionEditor.Build(arr, _ => App.Config.Save()));
 
+        // 默认收起
+        body.Visibility = Visibility.Collapsed;
+        chevron.Click += (_, _) =>
+        {
+            bool show = body.Visibility != Visibility.Visible;
+            body.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Content = show ? "▾" : "▸";
+        };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(head);
+        stack.Children.Add(body);
         return UiKit.Card(stack);
     }
 }

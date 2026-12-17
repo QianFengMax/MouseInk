@@ -47,16 +47,27 @@ public sealed class EdgePage : Page
 
     private static UIElement BuildSideCard(string key, string label, JsonObject slot)
     {
-        var stack = new StackPanel { Spacing = 10 };
+        var body = new StackPanel { Spacing = 10 };
         var head = new Grid { ColumnSpacing = 8 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.Children.Add(new TextBlock { Text = label, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var validSw = new ToggleSwitch { IsOn = GetBool(slot, "Valid", true), MinWidth = 0, OnContent = "启用", OffContent = "停用", VerticalAlignment = VerticalAlignment.Center };
         validSw.Toggled += (_, _) => { slot["Valid"] = JsonValue.Create(validSw.IsOn); App.Config.Save(); };
         Grid.SetColumn(validSw, 1);
         head.Children.Add(validSw);
-        stack.Children.Add(head);
+
+        // 右侧展开箭头（默认收起）
+        var chevron = new Button
+        {
+            Content = "▸", FontSize = 12, MinWidth = 0, Padding = new Thickness(8, 2, 8, 2),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(chevron, 2);
+        head.Children.Add(chevron);
 
         // 名称
         var nameRow = new Grid { ColumnSpacing = 8 };
@@ -67,12 +78,24 @@ public sealed class EdgePage : Page
         nameBox.TextChanged += (_, _) => { slot["Name"] = JsonValue.Create(nameBox.Text); App.Config.Save(); };
         Grid.SetColumn(nameBox, 1);
         nameRow.Children.Add(nameBox);
-        stack.Children.Add(nameRow);
+        body.Children.Add(nameRow);
 
-        stack.Children.Add(BuildActionSection("向上滚轮时", slot, "UpActions"));
-        stack.Children.Add(BuildActionSection("向下滚轮时", slot, "DownActions"));
-        stack.Children.Add(BuildActionSection("按下滚轮(中键)时", slot, "PressActions"));
+        body.Children.Add(BuildActionSection("向上滚轮时", slot, "UpActions"));
+        body.Children.Add(BuildActionSection("向下滚轮时", slot, "DownActions"));
+        body.Children.Add(BuildActionSection("按下滚轮(中键)时", slot, "PressActions"));
 
+        // 默认收起
+        body.Visibility = Visibility.Collapsed;
+        chevron.Click += (_, _) =>
+        {
+            bool show = body.Visibility != Visibility.Visible;
+            body.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Content = show ? "▾" : "▸";
+        };
+
+        var stack = new StackPanel { Spacing = 10 };
+        stack.Children.Add(head);
+        stack.Children.Add(body);
         return UiKit.Card(stack);
     }
 
