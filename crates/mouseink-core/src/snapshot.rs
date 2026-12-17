@@ -344,7 +344,9 @@ unsafe extern "system" fn stick_proc(h: w::HWND, msg: u32, wp: usize, lp: isize)
     w::WM_RBUTTONUP | w::WM_NCRBUTTONUP | w::WM_NCLBUTTONDBLCLK => { w::DestroyWindow(h); 0 }
     w::WM_MOUSEWHEEL => {
       if !stp.is_null() {
-        let delta = (((lp as u32) >> 16) as u16 as i16) as i32;
+        // 注意：WM_MOUSEWHEEL 的滚轮增量在 wParam 的高字（lParam 是鼠标屏幕坐标）。
+        // 之前误从 lParam 取，读到的是鼠标 Y 坐标（恒为正）→ 永远判定为上滚、只放大。
+        let delta = (((wp as u32) >> 16) as u16 as i16) as i32;
         let st = &mut *stp;
         st.scale = (st.scale + if delta > 0 { 0.1 } else { -0.1 }).clamp(0.2, 4.0);
         render_stick(h, stp);
