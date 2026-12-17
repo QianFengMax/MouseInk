@@ -10,6 +10,7 @@
 
 use crate::winapi as w;
 use std::sync::Once;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn dlog(msg: &str) {
   if let Ok(exe) = std::env::current_exe() {
@@ -21,6 +22,14 @@ fn dlog(msg: &str) {
       }
     }
   }
+}
+
+// 缓存当前是否暗色（apply() 时更新，自绘菜单直接读）
+static DARK: AtomicBool = AtomicBool::new(false);
+
+/// 当前系统是否为暗色主题（供自绘菜单选色）。
+pub fn is_dark() -> bool {
+  DARK.load(Ordering::SeqCst)
 }
 
 // PreferredAppMode 取值
@@ -60,6 +69,7 @@ unsafe fn uxtheme_proc(ordinal: usize) -> isize {
 
 fn apply() {
   let dark = system_is_dark();
+  DARK.store(dark, Ordering::SeqCst);
   dlog(&format!("apply: system_dark={}", dark));
   unsafe {
     let set = uxtheme_proc(135);

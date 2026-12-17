@@ -92,36 +92,173 @@ pub fn toggle_icon() {
   update_icon();
 }
 
+fn tlog(msg: &str) {
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      use std::io::Write;
+      if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("core.log")) {
+        let _ = writeln!(f, "menu: {}", msg);
+      }
+    }
+  }
+}
+
+/// 自绘菜单项数据（MF_OWNERDRAW 的 dwItemData 指向它，必须存活到菜单关闭）。
+pub struct MenuItem {
+  pub text: Vec<u16>,
+  pub checked: bool,
+  pub enabled: bool,
+}
+
+static MENU_FONT: AtomicIsize = AtomicIsize::new(0);
+static MENU_DPI: AtomicIsize = AtomicIsize::new(0);
+
+fn scale(v: i32, dpi: i32) -> i32 { (v * dpi + 48) / 96 }
+
+/// COLORREF：0x00BBGGRR
+fn rgb(r: u8, g: u8, b: u8) -> u32 {
+  (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+/// 菜单字体（按主窗口 DPI 创建一次，10pt）。
+unsafe fn menu_font(hwnd: w::HWND) -> (w::HGDIOBJ, i32) {
+  let mut dpi = MENU_DPI.load(Ordering::SeqCst);
+  if dpi <= 0 {
+    let hdc = w::GetDC(hwnd);
+    dpi = if hdc != 0 {
+      let d = w::GetDeviceCaps(hdc, w::LOGPIXELSY) as isize;
+      w::ReleaseDC(hwnd, hdc);
+      d
+    } else { 96 };
+    if dpi <= 0 { dpi = 96; }
+    MENU_DPI.store(dpi, Ordering::SeqCst);
+  }
+  let mut font = MENU_FONT.load(Ordering::SeqCst);
+  if font == 0 {
+    let px = -(((10 * dpi as i32) + 36) / 72);
+    font = w::CreateFontW_manual(px, 400);
+    MENU_FONT.store(font, Ordering::SeqCst);
+  }
+  (font, dpi as i32)
+}
+
+/// WM_MEASUREITEM：按文字实际宽度计算菜单项尺寸。
+pub fn measure_item(hwnd: w::HWND, item: &MenuItem) -> (u32, u32) {
+  unsafe {
+    let (font, dpi) = menu_font(hwnd);
+    let hdc = w::GetDC(hwnd);
+    if hdc == 0 {
+      return (scale(160, dpi) as u32, scale(26, dpi) as u32);
+    }
+    let old = w::SelectObject(hdc, font);
+    let mut sz = w::SIZEL::default();
+    let n = item.text.len().saturating_sub(1) as i32;
+    w::GetTextExtentPoint32W(hdc, item.text.as_ptr(), n, &mut sz);
+    w::SelectObject(hdc, old);
+    w::ReleaseDC(hwnd, hdc);
+    let pad_l = scale(30, dpi);
+    let pad_r = scale(26, dpi);
+    tlog(&format!("measure text_w={} text_h={} dpi={}", sz.cx, sz.cy, dpi));
+    let wpx = (sz.cx + pad_l + pad_r).max(scale(150, dpi));
+    let hpx = (sz.cy + scale(12, dpi)).max(scale(26, dpi));
+    (wpx as u32, hpx as u32)
+  }
+}
+
+/// WM_DRAWITEM：完全自绘背景、勾选、文字，避开系统菜单"文字色==背景色"的 bug。
+pub fn draw_item(hwnd: w::HWND, dis: &w::DRAWITEMSTRUCT, item: &MenuItem) {
+  unsafe {
+    let dark = crate::darkmode::is_dark();
+    let selected = (dis.itemState & w::ODS_SELECTED) != 0;
+    let (bg, fg) = if !item.enabled {
+      if dark { (rgb(43, 43, 43), rgb(130, 130, 130)) } else { (rgb(249, 249, 249), rgb(150, 150, 150)) }
+    } else if selected {
+      if dark { (rgb(0, 95, 184), rgb(255, 255, 255)) } else { (rgb(0, 120, 215), rgb(255, 255, 255)) }
+    } else if dark {
+      (rgb(43, 43, 43), rgb(240, 240, 240))
+    } else {
+      (rgb(249, 249, 249), rgb(28, 28, 28))
+    };
+
+    // 背景
+    let brush = w::CreateSolidBrush(bg);
+    w::FillRect(dis.hDC, &dis.rcItem, brush);
+    w::DeleteObject(brush);
+
+    let (font, dpi) = menu_font(hwnd);
+    let old = w::SelectObject(dis.hDC, font);
+    w::SetBkMode(dis.hDC, w::TRANSPARENT);
+    w::SetTextColor(dis.hDC, fg);
+
+    // 勾选符号（√）
+    if item.checked {
+      let mut rc = dis.rcItem;
+      rc.left += scale(8, dpi);
+      rc.right = rc.left + scale(18, dpi);
+      let mark = w::wide("\u{221A}");
+      w::DrawTextW(dis.hDC, mark.as_ptr(), -1, &mut rc,
+        w::DT_LEFT | w::DT_SINGLELINE | w::DT_VCENTER);
+    }
+
+    // 文字
+    let mut rc = dis.rcItem;
+    rc.left += scale(30, dpi);
+    rc.right -= scale(16, dpi);
+    let n = item.text.len().saturating_sub(1) as i32;
+    w::DrawTextW(dis.hDC, item.text.as_ptr(), n, &mut rc,
+      w::DT_LEFT | w::DT_SINGLELINE | w::DT_VCENTER);
+
+    w::SelectObject(dis.hDC, old);
+    let plain = String::from_utf16_lossy(&item.text[..item.text.len().saturating_sub(1)]);
+    tlog(&format!("draw id={} sel={} checked={} dark={} text={}", dis.itemID, selected, item.checked, dark, plain));
+  }
+}
+
 pub fn show_menu() {
   let hwnd = engine::main_hwnd();
+  if hwnd == 0 { return; }
   unsafe {
     let menu = w::CreatePopupMenu();
+    if menu == 0 { return; }
     let autorun = crate::miscextra::is_autorun_enabled();
     let paused = engine::is_paused();
-    let mf = w::MF_STRING;
-    let add = |id: usize, text: &str, checked: bool| {
-      let tw = w::wide(text);
-      let flags = if checked { mf | w::MF_CHECKED } else { mf };
-      w::AppendMenuW(menu, flags, id, tw.as_ptr());
+    // 所有自绘项的 Box 必须存活到菜单关闭
+    let mut keep: Vec<Box<MenuItem>> = Vec::new();
+
+    let mut add = |id: usize, text: &str, checked: bool, enabled: bool| {
+      let item = Box::new(MenuItem { text: w::wide(text), checked, enabled });
+      let data = &*item as *const MenuItem as *const u16;
+      keep.push(item);
+      let mut flags = w::MF_OWNERDRAW;
+      if !enabled { flags |= w::MF_GRAYED; }
+      w::AppendMenuW(menu, flags, id, data);
     };
-    add(engine::ID_TRAY_AUTORUN, "开机启动(&A)", autorun);
-    let sep = w::wide("");
-    w::AppendMenuW(menu, w::MF_SEPARATOR, 0, sep.as_ptr());
-    add(engine::ID_TRAY_SETTINGS, "设置(&S)...", false);
-    add(engine::ID_TRAY_RELOAD, "重新加载配置(&R)", false);
-    add(engine::ID_TRAY_PAUSE, "暂停/恢复(&P)", paused);
-    w::AppendMenuW(menu, w::MF_SEPARATOR, 0, sep.as_ptr());
-    add(engine::ID_TRAY_MANUAL, "使用手册(&H)", false);
-    add(engine::ID_TRAY_UPDATE, "检查更新(&U)", false);
-    add(engine::ID_TRAY_ABOUT, "关于(&B)", false);
-    w::AppendMenuW(menu, w::MF_SEPARATOR, 0, sep.as_ptr());
-    add(engine::ID_TRAY_EXIT, "退出(&X)", false);
+    let sep = || {
+      let empty = w::wide("");
+      w::AppendMenuW(menu, w::MF_SEPARATOR, 0, empty.as_ptr());
+    };
+
+    add(engine::ID_TRAY_AUTORUN, "开机启动(&A)", autorun, true);
+    sep();
+    add(engine::ID_TRAY_SETTINGS, "设置(&S)...", false, true);
+    add(engine::ID_TRAY_RELOAD, "重新加载配置(&R)", false, true);
+    add(engine::ID_TRAY_PAUSE, "暂停/恢复(&P)", paused, true);
+    sep();
+    add(engine::ID_TRAY_MANUAL, "使用手册(&H)", false, true);
+    add(engine::ID_TRAY_UPDATE, "检查更新(&U)", false, true);
+    add(engine::ID_TRAY_ABOUT, "关于(&B)", false, true);
+    sep();
+    add(engine::ID_TRAY_EXIT, "退出(&X)", false, true);
+    drop(add);
+
+    tlog("show owner-draw popup");
     let mut pt = w::POINT::default();
     w::GetCursorPos(&mut pt);
     w::SetForegroundWindow(hwnd);
     let cmd = w::TrackPopupMenu(menu, w::TPM_RETURNCMD | w::TPM_NONOTIFY | w::TPM_RIGHTBUTTON,
       pt.x, pt.y, 0, hwnd, std::ptr::null());
     w::DestroyMenu(menu);
+    drop(keep);
     if cmd > 0 { w::PostMessageW(hwnd, w::WM_COMMAND, cmd as usize, 0); }
   }
 }

@@ -285,7 +285,31 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
       else if lp as u32 == w::WM_LBUTTONDBLCLK { hidden_tray_show_all(); }
       0
     }
-    WM_COMMAND => {
+    w::WM_MEASUREITEM => {
+      let mis = lp as *mut w::MEASUREITEMSTRUCT;
+      if !mis.is_null() && (*mis).CtlType == w::ODT_MENU {
+        let data = (*mis).itemData as *const crate::tray::MenuItem;
+        if !data.is_null() {
+          let (iw, ih) = crate::tray::measure_item(h, &*data);
+          (*mis).itemWidth = iw;
+          (*mis).itemHeight = ih;
+          return 1;
+        }
+      }
+      0
+    }
+    w::WM_DRAWITEM => {
+      let dis = lp as *mut w::DRAWITEMSTRUCT;
+      if !dis.is_null() && (*dis).CtlType == w::ODT_MENU {
+        let data = (*dis).itemData as *const crate::tray::MenuItem;
+        if !data.is_null() {
+          crate::tray::draw_item(h, &*dis, &*data);
+          return 1;
+        }
+      }
+      0
+    }
+    w::WM_COMMAND => {
       match wp & 0xFFFF {
         ID_TRAY_PAUSE => { set_paused(!is_paused()); crate::tray::update_icon(); }
         ID_TRAY_RELOAD => { reload_config(); }

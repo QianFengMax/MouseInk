@@ -68,6 +68,21 @@ impl Default for DWM_THUMBNAIL_PROPERTIES {
 #[repr(C)] #[derive(Clone, Copy, Default)]
 pub struct MSLLHOOKSTRUCT { pub pt: POINT, pub mouseData: u32, pub flags: u32, pub time: u32, pub dwExtraInfo: usize }
 
+/// 自绘菜单：测量消息结构（WM_MEASUREITEM）
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct MEASUREITEMSTRUCT {
+  pub CtlType: u32, pub CtlID: u32, pub itemID: u32,
+  pub itemWidth: u32, pub itemHeight: u32, pub itemData: usize,
+}
+
+/// 自绘菜单：绘制消息结构（WM_DRAWITEM）
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct DRAWITEMSTRUCT {
+  pub CtlType: u32, pub CtlID: u32, pub itemID: u32,
+  pub itemAction: u32, pub itemState: u32,
+  pub hwndItem: HWND, pub hDC: HDC, pub rcItem: RECT, pub itemData: usize,
+}
+
 #[repr(C)] pub struct PAINTSTRUCT {
   pub hdc: HDC, pub fErase: i32, pub rcPaint: RECT,
   pub fRestore: i32, pub fIncUpdate: i32, pub rgbReserved: [u8; 32],
@@ -211,6 +226,33 @@ pub const MF_SEPARATOR: u32 = 0x00000800;
 pub const MF_POPUP: u32 = 0x00000010;
 pub const MF_CHECKED: u32 = 0x00000008;
 pub const MF_STRING: u32 = 0x00000000;
+pub const MF_OWNERDRAW: u32 = 0x00000100;
+pub const MF_GRAYED: u32 = 0x00000001;
+pub const MF_DISABLED: u32 = 0x00000002;
+pub const MF_UNCHECKED: u32 = 0x00000000;
+// 自绘消息
+pub const WM_DRAWITEM: u32 = 0x002B;
+pub const WM_MEASUREITEM: u32 = 0x002C;
+pub const ODT_MENU: u32 = 1;
+pub const ODA_DRAWENTIRE: u32 = 0x0001;
+pub const ODA_SELECT: u32 = 0x0002;
+pub const ODS_SELECTED: u32 = 0x0001;
+pub const ODS_GRAYED: u32 = 0x0002;
+pub const ODS_DISABLED: u32 = 0x0004;
+pub const ODS_CHECKED: u32 = 0x0008;
+// DrawTextW 格式
+pub const DT_LEFT: u32 = 0x0000;
+pub const DT_CENTER: u32 = 0x0001;
+pub const DT_RIGHT: u32 = 0x0002;
+pub const DT_VCENTER: u32 = 0x0004;
+pub const DT_SINGLELINE: u32 = 0x0020;
+// 系统颜色
+pub const COLOR_MENU: i32 = 4;
+pub const COLOR_MENUTEXT: i32 = 7;
+pub const COLOR_HIGHLIGHT: i32 = 13;
+pub const COLOR_HIGHLIGHTTEXT: i32 = 14;
+pub const COLOR_GRAYTEXT: i32 = 17;
+pub const LOGPIXELSY: i32 = 90;
 pub const WM_IME_CONTROL: u32 = 0x0283;
 pub const IMC_GETCONVERSIONMODE: usize = 0x0001;
 pub const INVALID_HANDLE_VALUE: isize = -1;
@@ -398,6 +440,10 @@ extern "system" {
   pub fn GetWindow(hWnd: HWND, uCmd: u32) -> HWND;
   pub fn BringWindowToTop(hWnd: HWND) -> i32;
   pub fn EnumChildWindows(hWndParent: HWND, lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
+  pub fn FillRect(hdc: HDC, lprc: *const RECT, hbr: HBRUSH) -> i32;
+  pub fn DrawTextW(hdc: HDC, lpchText: *const u16, cchText: i32, lprc: *mut RECT, format: u32) -> i32;
+  pub fn GetSysColor(nIndex: i32) -> u32;
+  pub fn GetSysColorBrush(nIndex: i32) -> HBRUSH;
 }
 
 #[link(name = "kernel32")]
