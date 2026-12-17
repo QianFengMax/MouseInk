@@ -853,14 +853,6 @@ pub fn sync_brightness(current: i32) {
   }
 }
 
-/// 宿主真正调节成功后的回报：同步缓存并显示 OSD（数值一定真实）。
-pub fn brightness_applied(current: i32) {
-  if (0..=100).contains(&current) {
-    STATE.lock().unwrap().brightness = current;
-    crate::osd::show_brightness_osd(current);
-  }
-}
-
 pub fn adjust_brightness(dir: &str) {
   // 逻辑：up = +5，down = -5，其它（DEFAULT）= 100，clamp [0,100]
   // 关键：目标值立刻写回缓存（乐观更新），否则连续快速滚动时每次都基于旧值算出同一个目标，

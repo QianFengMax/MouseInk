@@ -116,10 +116,6 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
 #[no_mangle] pub extern "C" fn mi_brightness_report(current: i32) {
   crate::engine::sync_brightness(current);
 }
-/// 宿主已成功把亮度调到 current：核心同步缓存并弹出亮度 OSD。
-#[no_mangle] pub extern "C" fn mi_brightness_applied(current: i32) {
-  crate::engine::brightness_applied(current);
-}
 #[no_mangle] pub unsafe extern "C" fn mi_ocr_result(text: *const c_char) {
   crate::ocr::finish(cstr(text));
 }
