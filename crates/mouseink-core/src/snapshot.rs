@@ -45,7 +45,7 @@ pub fn screenshot_action(cfg: &Config, kind: &str, mode: &str, flags: &str, targ
   match mode.as_str() {
     "stick" | "reference" => create_stick(hbm, rc.left, rc.top),
     "tofile" => save_bitmap_dialog(hbm),
-    "ocr" => { crate::ocr::from_bitmap(hbm); delete_bitmap(hbm); }
+    "ocr" => { crate::engine::log_diag(&format!("snapshot: ocr rect={},{} {}x{}", rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)); crate::ocr::from_bitmap(hbm); }
     _ => { to_clipboard(hbm); delete_bitmap(hbm); crate::osd::show_banner("MouseInc", "Screenshot copied to clipboard", 2000); }
   }
   let _ = cfg;

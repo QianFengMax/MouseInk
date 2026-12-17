@@ -435,6 +435,7 @@ extern "system" {
   pub fn FindWindowExW(parent: HWND, childAfter: HWND, lpClassName: *const u16, lpWindowName: *const u16) -> HWND;
   pub fn GetWindowLongW(hWnd: HWND, nIndex: i32) -> i32;
   pub fn SetWindowLongW(hWnd: HWND, nIndex: i32, dwNewLong: i32) -> i32;
+  pub fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> isize;
   pub fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
   pub fn CallWindowProcW(lpPrevWndFunc: isize, hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
   pub fn GetWindow(hWnd: HWND, uCmd: u32) -> HWND;

@@ -83,6 +83,7 @@ internal static unsafe class CoreApi
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnGestureFailedDelegate();
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnStringDelegate(IntPtr s);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnErrorDelegate(int code, IntPtr msg);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnOcrImageDelegate(IntPtr data, UIntPtr len);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_start")] public static extern int mi_start();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_stop")] public static extern void mi_stop();
@@ -122,6 +123,43 @@ internal static unsafe class CoreApi
             mi_free_recognition_raw(r);
             return (sign, conf);
         }
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_set_ocr_callback")]
+    private static extern void mi_set_ocr_callback_raw(IntPtr cb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_ocr_result")]
+    private static extern void mi_ocr_result_raw(byte* utf8);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_ocr_error")]
+    private static extern void mi_ocr_error_raw(byte* utf8);
+
+    private static Action<byte[]>? _ocr;
+    private static readonly OnOcrImageDelegate _ocrCb = (data, len) =>
+    {
+        if (data == IntPtr.Zero || len == UIntPtr.Zero) return;
+        try
+        {
+            int n = checked((int)len.ToUInt64());
+            var bytes = new byte[n];
+            Marshal.Copy(data, bytes, 0, n);
+            _ocr?.Invoke(bytes);
+        }
+        catch { }
+    };
+
+    public static void SetOcrHandler(Action<byte[]> handler)
+    {
+        _ocr = handler;
+        mi_set_ocr_callback_raw(Marshal.GetFunctionPointerForDelegate(_ocrCb));
+    }
+    public static void OcrResult(string text)
+    {
+        var p = Utf8(text ?? "");
+        try { mi_ocr_result_raw((byte*)p); } finally { Marshal.FreeHGlobal(p); }
+    }
+    public static void OcrError(string message)
+    {
+        var p = Utf8(message ?? "");
+        try { mi_ocr_error_raw((byte*)p); } finally { Marshal.FreeHGlobal(p); }
     }
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_execute_action")] private static extern int mi_execute_action_raw(byte* actionJson);

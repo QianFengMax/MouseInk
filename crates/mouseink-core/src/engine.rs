@@ -256,8 +256,8 @@ fn create_main_window() -> w::HWND {
   }
 }
 
-/// 启动期诊断日志
-fn log_start(msg: &str) {
+/// 启动期/运行期诊断日志（写到 exe 同目录 core.log）
+pub fn log_diag(msg: &str) {
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
       use std::io::Write;
@@ -266,6 +266,15 @@ fn log_start(msg: &str) {
       }
     }
   }
+}
+fn log_start(msg: &str) { log_diag(msg); }
+
+fn hwnd_class(hwnd: w::HWND) -> String {
+  if hwnd == 0 { return String::new(); }
+  let mut buf = [0u16; 96];
+  let n = unsafe { w::GetClassNameW(hwnd, buf.as_mut_ptr(), 96) };
+  if n <= 0 { return String::new(); }
+  String::from_utf16_lossy(&buf[..n as usize])
 }
 
 pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
@@ -487,8 +496,19 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
       c.get_bool("WheelThrough", false), c.get_bool("WheelNatural", false)))
     .unwrap_or((true, true, true, false, false, true, false, false, false));
 
-  let alt_held = (w::GetAsyncKeyState(w::VK_MENU as i32) & 0x8000u16 as i16) != 0;
+  let alt_raw = w::GetAsyncKeyState(w::VK_MENU as i32);
+  let alt_held = (alt_raw & 0x8000u16 as i16) != 0;
   let pt = m.pt;
+
+  if msg == w::WM_MOUSEWHEEL {
+    let dlog = ((m.mouseData >> 16) as i16) as i32;
+    let fg = w::GetForegroundWindow();
+    let rb = STATE.lock().unwrap().rbutton_down;
+    log_start(&format!(
+      "wheel: pt=({},{}) delta={} alt_raw=0x{:04X} alt_held={} edge={} rbtn={} wheel_alt={} edge_open={} switch={} fg=0x{:X} cls={} exe={}",
+      pt.x, pt.y, dlog, alt_raw as u16, alt_held, detect_screen_edge(pt), rb,
+      wheel_alt, wheel_edge_open, wheel_switch, fg, hwnd_class(fg), window_exe_name(fg)));
+  }
 
   if msg == w::WM_LBUTTONDOWN {
     { let mut st = STATE.lock().unwrap(); st.lbutton_down = true; st.lbutton_start = pt; st.lbutton_tick = now_ms(); }
@@ -543,6 +563,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
     if msg == w::WM_MOUSEWHEEL && wheel_alt {
       let delta = ((m.mouseData >> 16) as i16) as i32;
       let key = if delta > 0 { "VolumeUp" } else { "VolumeDown" };
+      log_start(&format!("wheel: handled by Alt+Wheel (alt_raw=0x{:04X}) -> {}", alt_raw as u16, key));
       queue_actions(serde_json::json!([["SendKeys", key]]), w::GetForegroundWindow());
       return 1;
     }
@@ -577,7 +598,10 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
   if gs_open {
     if msg == w::WM_RBUTTONDOWN {
       let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
-      if !should_bypass_target(root) {
+      let bypass = should_bypass_target(root);
+      log_start(&format!("mouse: RBUTTONDOWN pt=({},{}) root=0x{:X} cls={} exe={} bypass={}",
+        pt.x, pt.y, root, hwnd_class(root), window_exe_name(root), bypass));
+      if !bypass {
         let mut st = STATE.lock().unwrap();
         st.rbutton_down = true; st.gesture_active = false; st.wheel_switched = false;
         st.trace_render_pending = false;
@@ -696,6 +720,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
           if let Some(arr) = a.as_array() {
             if !arr.is_empty() {
               let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
+              log_start(&format!("wheel: handled by WheelEdge side={} rule={}", side_key, a));
               queue_actions(a, root);
               return 1;
             }

@@ -2,7 +2,7 @@
 use crate::engine;
 use crate::winapi as w;
 use serde_json::Value;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 static H_TRACE: AtomicIsize = AtomicIsize::new(0);
@@ -20,6 +20,7 @@ static CAPS_TEXT: Mutex<String> = Mutex::new(String::new());
 static TRACE_LABEL: Mutex<(String, bool)> = Mutex::new((String::new(), false));
 static LAST_CAPS: Mutex<bool> = Mutex::new(false);
 static LAST_ZH: Mutex<i32> = Mutex::new(-1);
+static TRACE_FRAMES: AtomicUsize = AtomicUsize::new(0);
 
 const TIMER_BANNER: usize = 9001;
 const TIMER_IME_HIDE: usize = 9002;
@@ -198,9 +199,10 @@ fn pseudo_rand() -> u32 {
 
 pub fn render_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
-  log_osd("render_trace called");
   if hwnd == 0 { return; }
   let (points, active) = engine::trace_points();
+  let frame = TRACE_FRAMES.fetch_add(1, Ordering::SeqCst);
+  if frame == 0 { log_osd(&format!("trace: first render pts={} active={}", points.len(), active)); }
   if points.len() < 2 { return; }
   let (sw, sy, vw, vh) = virtual_screen();
   let (draw_trace, width, arrow, draw_result, font_size, offset, fail_color) = engine::with_config(|c| {
@@ -288,11 +290,25 @@ pub fn render_trace() {
     alpha_rect(s, d);
     *TRACE_DIRTY.lock().unwrap() = Some(d);
   }
+  // 关键：先显形并确保 TOPMOST 置顶，再 UpdateLayeredWindow 提交像素（隐藏状态下先提交在部分窗口之上不刷新）
+  let vis_before = unsafe { w::IsWindowVisible(hwnd) } != 0;
+  unsafe {
+    if !vis_before {
+      w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE);
+      w::SetWindowPos(hwnd, w::HWND_TOPMOST, sw, sy, vw, vh, w::SWP_NOACTIVATE | w::SWP_SHOWWINDOW);
+    }
+  }
   push_surface_raw(hwnd, s, sw, sy);
   drop(guard);
-  // 关键：WS_EX_LAYERED 窗口创建后一直隐藏，UpdateLayeredWindow 只更新像素但不显示
-  unsafe {
-    if w::IsWindowVisible(hwnd) == 0 { w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE); }
+  if frame == 0 || !vis_before {
+    let fg = unsafe { w::GetForegroundWindow() };
+    let mut rc = w::RECT::default();
+    unsafe { w::GetWindowRect(hwnd, &mut rc); }
+    let prev = unsafe { w::GetWindow(hwnd, 3) }; // GW_HWNDPREV
+    let ex = unsafe { w::GetWindowLongPtrW(hwnd, w::GWL_EXSTYLE) };
+    log_osd(&format!("trace: shown frame={} pts={} vis_before={} vis_after={} rect={},{} {}x{} fg=0x{:X} prev=0x{:X} ex=0x{:X}",
+      frame, points.len(), vis_before, unsafe { w::IsWindowVisible(hwnd) != 0 },
+      rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, fg, prev, ex));
   }
 }
 
@@ -601,7 +617,10 @@ fn show_ime_tip(text: &str) {
 pub fn hide_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
   if hwnd == 0 { return; }
+  let vis = unsafe { w::IsWindowVisible(hwnd) } != 0;
+  let frames = TRACE_FRAMES.swap(0, Ordering::SeqCst);
   unsafe { w::ShowWindow(hwnd, w::SW_HIDE); }
+  log_osd(&format!("trace: hide vis={} frames={}", vis, frames));
 }
 
 pub fn set_trace_label(label: &str, matched: bool) {

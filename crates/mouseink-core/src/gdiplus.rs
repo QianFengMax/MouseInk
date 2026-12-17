@@ -45,7 +45,7 @@ extern "system" {
   #[link_name = "GdiplusStartup"]
   fn GdiplusStartup(token: *mut usize, input: *const GdiplusStartupInput, output: *mut c_void) -> i32;
   #[link_name = "GdipCreateBitmapFromHBITMAP"]
-  fn GdipCreateBitmapFromHBITMAP(bmp: *mut *mut c_void, hbm: isize, pal: *mut c_void) -> i32;
+  fn GdipCreateBitmapFromHBITMAP(hbm: isize, hpal: *mut c_void, bitmap: *mut *mut c_void) -> i32;
   #[link_name = "GdipGetImageEncodersSize"]
   fn GdipGetImageEncodersSize(num: *mut u32, size: *mut u32) -> i32;
   #[link_name = "GdipGetImageEncoders"]
@@ -88,14 +88,24 @@ pub fn ensure_init() {
 unsafe fn png_codec() -> Option<[u8; 16]> {
   let mut num: u32 = 0;
   let mut size: u32 = 0;
-  if GdipGetImageEncodersSize(&mut num, &mut size) != 0 || size == 0 { return None; }
+  if GdipGetImageEncodersSize(&mut num, &mut size) != 0 || size == 0 {
+    crate::engine::log_diag(&format!("gdiplus: GetImageEncodersSize failed num={num} size={size}"));
+    return None;
+  }
   let mut buf = vec![0u8; size as usize];
-  if GdipGetImageEncoders(num, size, buf.as_mut_ptr() as *mut ImageCodecInfo) != 0 { return None; }
+  if GdipGetImageEncoders(num, size, buf.as_mut_ptr() as *mut ImageCodecInfo) != 0 {
+    crate::engine::log_diag("gdiplus: GetImageEncoders failed");
+    return None;
+  }
   let infos = buf.as_ptr() as *const ImageCodecInfo;
   for i in 0..num as usize {
     let info = &*infos.add(i);
-    if cstr16(info.MimeType) == "image/png" { return Some(info.Clsid); }
+    if cstr16(info.MimeType) == "image/png" {
+      crate::engine::log_diag(&format!("gdiplus: png encoder clsid={:02X?}", &info.Clsid[..]));
+      return Some(info.Clsid);
+    }
   }
+  crate::engine::log_diag("gdiplus: png encoder not found");
   None
 }
 
@@ -111,7 +121,10 @@ pub fn hbitmap_to_png(hbm: w::HBITMAP) -> Option<Vec<u8>> {
   ensure_init();
   unsafe {
     let mut gpbmp: *mut c_void = std::ptr::null_mut();
-    if GdipCreateBitmapFromHBITMAP(&mut gpbmp, hbm, std::ptr::null_mut()) != 0 || gpbmp.is_null() {
+    // 原生签名：GdipCreateBitmapFromHBITMAP(HBITMAP hbm, HPALETTE hpal, GpBitmap** bitmap)
+    let rc = GdipCreateBitmapFromHBITMAP(hbm, std::ptr::null_mut(), &mut gpbmp);
+    if rc != 0 || gpbmp.is_null() {
+      crate::engine::log_diag(&format!("gdiplus: GdipCreateBitmapFromHBITMAP rc={rc} bmp=0x{:X}", gpbmp as usize));
       return None;
     }
     let clsid = match png_codec() {
@@ -124,9 +137,15 @@ pub fn hbitmap_to_png(hbm: w::HBITMAP) -> Option<Vec<u8>> {
     }
     let st = GdipSaveImageToStream(gpbmp, stream, &clsid, std::ptr::null());
     GdipDisposeImage(gpbmp);
-    if st != 0 { return None; }
+    if st != 0 {
+      crate::engine::log_diag(&format!("gdiplus: GdipSaveImageToStream rc={st}"));
+      return None;
+    }
     let mut hglobal: isize = 0;
-    if GetHGlobalFromStream(stream, &mut hglobal) != 0 || hglobal == 0 { return None; }
+    if GetHGlobalFromStream(stream, &mut hglobal) != 0 || hglobal == 0 {
+      crate::engine::log_diag("gdiplus: GetHGlobalFromStream failed");
+      return None;
+    }
     let ptr = w::GlobalLock(hglobal) as *const u8;
     if ptr.is_null() { return None; }
     let total = w::GlobalSize(hglobal) as usize;

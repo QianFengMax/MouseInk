@@ -105,6 +105,16 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
   if !p.is_null() { drop(CString::from_raw(p as *mut c_char)); }
 }
 
+#[no_mangle] pub extern "C" fn mi_set_ocr_callback(cb: Option<extern "C" fn(*const u8, usize)>) {
+  crate::ocr::set_callback(cb.map(|f| f as usize).unwrap_or(0));
+}
+#[no_mangle] pub unsafe extern "C" fn mi_ocr_result(text: *const c_char) {
+  crate::ocr::finish(cstr(text));
+}
+#[no_mangle] pub unsafe extern "C" fn mi_ocr_error(msg: *const c_char) {
+  crate::ocr::fail(&cstr(msg));
+}
+
 #[no_mangle] pub extern "C" fn mi_set_clipboard(text: *const c_char) {
   unsafe { crate::actions::set_clipboard(&cstr(text)); }
 }
