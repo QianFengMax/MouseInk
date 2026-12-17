@@ -25,6 +25,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+    <!-- 屏幕亮度：WMI (root\wmi WmiMonitorBrightnessMethods)，不使用伽马调节 -->
+    <PackageReference Include="System.Management" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
     <None Update="Assets\**\*" CopyToOutputDirectory="PreserveNewest" />
