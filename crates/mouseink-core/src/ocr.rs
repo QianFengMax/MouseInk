@@ -30,9 +30,52 @@ pub fn from_bitmap(hbm: w::HBITMAP) {
   f(bytes.as_ptr(), bytes.len());
 }
 
+/// 字符是否属于中日韩文字/标点/全角区（用于判断字间空格是否该删除）
+fn is_cjk(c: char) -> bool {
+  matches!(c as u32,
+    0x3000..=0x303F |   // CJK 符号和标点
+    0x3040..=0x30FF |   // 平假名/片假名
+    0x3400..=0x4DBF |   // 扩展 A
+    0x4E00..=0x9FFF |   // 基本汉字
+    0xF900..=0xFAFF |   // 兼容汉字
+    0xFF00..=0xFFEF |   // 半角/全角形式
+    0x20000..=0x2FA1F   // 扩展 B 及以后
+  )
+}
+
+fn is_space(c: char) -> bool {
+  c == ' ' || c == '\u{3000}' || c == '\u{00A0}'
+}
+
+/// Windows.Media.Ocr 会把每个中文字当成独立「词」用空格分隔，导致「快 速 开 关」。
+/// 仅删除汉字/中文标点之间的空格，保留英文单词间空格与换行。
+pub fn normalize_ocr(s: &str) -> String {
+  let unified = s.replace("\r\n", "\n").replace('\r', "\n");
+  let mut out = String::with_capacity(unified.len());
+  for (li, line) in unified.split('\n').enumerate() {
+    if li > 0 { out.push('\n'); }
+    let chars: Vec<char> = line.chars().collect();
+    let n = chars.len();
+    let mut buf = String::with_capacity(chars.len());
+    for i in 0..n {
+      let c = chars[i];
+      if is_space(c) {
+        let prev = if i > 0 { Some(chars[i - 1]) } else { None };
+        let next = if i + 1 < n { Some(chars[i + 1]) } else { None };
+        if let (Some(p), Some(nx)) = (prev, next) {
+          if is_cjk(p) && is_cjk(nx) { continue; }
+        }
+      }
+      buf.push(c);
+    }
+    out.push_str(buf.trim());
+  }
+  out
+}
+
 /// C# 宿主识别结果（空字符串表示未识别到文字）
 pub fn finish(text: String) {
-  let t = text.trim().to_string();
+  let t = normalize_ocr(&text);
   if t.is_empty() {
     engine::log_diag("ocr: result empty");
     crate::osd::show_banner("MouseInc [OCR]", "未识别到文字", 2800);
