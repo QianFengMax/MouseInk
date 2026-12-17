@@ -84,6 +84,9 @@ public static class BrightnessService
     /// 导致连续快速滚动时"滚很多下只变一格"。</summary>
     public static void OnCoreRequest(int percent)
     {
-        System.Threading.Tasks.Task.Run(() => Set(percent));
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try { if (Set(percent)) CoreApi.BrightnessApplied(percent); } catch { }
+        });
     }
 }

@@ -181,6 +181,11 @@ internal static unsafe class CoreApi
     }
     public static void ReportBrightness(int current) => mi_brightness_report_raw(current);
 
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_brightness_applied")]
+    private static extern void mi_brightness_applied_raw(int current);
+    /// <summary>亮度已真正生效：让核心显示提示（数值一定真实）</summary>
+    public static void BrightnessApplied(int current) => mi_brightness_applied_raw(current);
+
     /// <summary>诊断日志写入 core.log（由 Rust 落盘）</summary>
     public static Action<string>? LogDiag;
 
