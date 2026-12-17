@@ -1,6 +1,8 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Composition.SystemBackdrops;
 using MouseInk.App.Localization;
 using MouseInk.App.Native;
 using MouseInk.App.Views;
@@ -15,13 +17,18 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = "MouseInc";
-        ExtendsContentIntoTitleBar = false;
+
+        // 标题栏处理：模仿 Windows 11「设置」应用
+        //  ExtendsContentIntoTitleBar = true 让内容（含左侧导航条）一直延伸到窗口顶部，
+        //  再用 SetTitleBar 指定可拖拽区域，这样标题栏与内容同色、没有割裂感。
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
 
         // 窗口左上角图标：从嵌入资源读出 .ico 并设置，避免显示成模糊占位方块
         TrySetWindowIcon();
-        // 标题栏改为暗色并贴合内容区配色（系统默认会跟随系统主题，
-        // 但本应用是独立暗色界面，需强制统一，避免"浅色标题栏 + 暗色内容"割裂）
+        // 暗色标题栏 + Mica 背景材质（系统不支持时自动回退为纯色）
         ApplyDarkTitleBar();
+        TryEnableMica();
 
         // WinUI3 的 AppWindow.Resize 以物理像素为单位，系统已按 DPI 缩放布局。
         // 这里只设一个基础像素尺寸，避免二次缩放导致高 DPI 下窗口过大。
@@ -79,23 +86,44 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
-    /// <summary>标题栏强制暗色，并与内容区颜色统一</summary>
+    /// <summary>
+    /// 启用 Mica 背景材质（Windows 11 22H2+），与 Windows「设置」应用观感一致。
+    /// 用 Window.SystemBackdrop 这个官方入口，最简洁；不支持的系统自动回退纯色。
+    /// </summary>
+    private void TryEnableMica()
+    {
+        try
+        {
+            if (!MicaController.IsSupported()) return;
+            SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// 标题栏配色。
+    /// 注意：如果 Mica 生效，就不要再设 DWMWA_CAPTION_COLOR —— 那个纯色会盖掉 Mica，
+    /// 使标题栏变成一块死板的深灰，反而破坏"内容延伸到标题栏"的效果。
+    /// 只有在 Mica 不可用（旧系统/远程桌面）时才用纯色兜底。
+    /// </summary>
     private void ApplyDarkTitleBar()
     {
         try
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            // DWMWA_USE_IMMERSIVE_DARK_MODE
+            // 暗色模式始终开启（系统按钮/文字用亮色）
             int dark = 1;
             NativeMethods.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
-            // 标题栏配色与内容区页面背景完全一致（实测页面背景 = #111111），
-            // 这样标题栏和下面的内容视觉上连成一片，不会出现"浅色条 + 暗内容"的割裂。
-            // 注意：DWM 颜色参数是 COLORREF（0x00BBGGRR），不是 RGB。
-            int caption = 0x00111111;        // #111111
+
+            // Mica 可用时不涂纯色，交给材质本身表现
+            if (MicaController.IsSupported()) return;
+
+            // 兜底：与页面背景 #111111 一致的纯色（COLORREF = 0x00BBGGRR）
+            int caption = 0x00111111;
             NativeMethods.DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));
-            int text = 0x00F0F0F0;           // 标题文字 #F0F0F0（亮色，配暗底）
+            int text = 0x00F0F0F0;
             NativeMethods.DwmSetWindowAttribute(hwnd, 36, ref text, sizeof(int));
-            int border = 0x00111111;         // 边框同色，避免出现浅色描边
+            int border = 0x00111111;
             NativeMethods.DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));
         }
         catch { }
