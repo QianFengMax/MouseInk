@@ -79,70 +79,90 @@ public sealed class CopyMenuPage : Page
         bool isDivider = string.IsNullOrEmpty(name) && (actionsArr == null || actionsArr.Count == 0);
         bool isGroup = !string.IsNullOrEmpty(name) && (actionsArr == null || actionsArr.Count == 0);
 
-        var outer = new StackPanel { Spacing = 8 };
+        var kind = isDivider ? "分割线" : isGroup ? "分组 / 子菜单" : "普通菜单项";
 
-        // 头行：类型标签 + 上移/下移/删除
+        // 头行：类型+名称 | 上移 下移 删除 | 开关 | 箭头
         var head = new Grid { ColumnSpacing = 6 };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var kind = isDivider ? "分割线" : isGroup ? "分组 / 子菜单" : "普通菜单项";
         var titleStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         titleStack.Children.Add(new TextBlock { Text = kind, FontSize = 11, Foreground = UiKit.Secondary, VerticalAlignment = VerticalAlignment.Center });
         titleStack.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(name) ? "（无名称）" : name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         head.Children.Add(titleStack);
 
-        var up = new Button { Content = "▲", FontSize = 11 };
+        // 上移/下移/删除
+        var ops = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var up = new Button { Content = "▲", FontSize = 11, MinWidth = 0, Padding = new Thickness(6, 2, 6, 2) };
         up.IsEnabled = index > 0;
         up.Click += (_, _) => { Swap(menu, index, index - 1); App.Config.Save(); Reload(); };
-        Grid.SetColumn(up, 1); head.Children.Add(up);
-        var down = new Button { Content = "▼", FontSize = 11 };
+        var down = new Button { Content = "▼", FontSize = 11, MinWidth = 0, Padding = new Thickness(6, 2, 6, 2) };
         down.IsEnabled = index < menu.Count - 1;
         down.Click += (_, _) => { Swap(menu, index, index + 1); App.Config.Save(); Reload(); };
-        Grid.SetColumn(down, 2); head.Children.Add(down);
-        var del = new Button { Content = "✕", FontSize = 11 };
+        var del = new Button { Content = "✕", FontSize = 11, MinWidth = 0, Padding = new Thickness(6, 2, 6, 2) };
         del.Click += (_, _) => { menu.RemoveAt(index); App.Config.Save(); Reload(); };
-        Grid.SetColumn(del, 4); head.Children.Add(del);
+        ops.Children.Add(up); ops.Children.Add(down); ops.Children.Add(del);
+        Grid.SetColumn(ops, 1); head.Children.Add(ops);
 
-        outer.Children.Add(head);
-
-        // 分割线无需其它编辑
+        // 分割线：无开关/箭头/内容
         if (isDivider)
         {
-            outer.Children.Add(new Border
+            var stack0 = new StackPanel { Spacing = 6 };
+            stack0.Children.Add(head);
+            stack0.Children.Add(new Border
             {
                 Height = 1, Margin = new Thickness(0, 4, 0, 4),
                 Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
             });
-            return UiKit.Card(outer, 4);
+            return UiKit.Card(stack0, 4);
         }
 
-        // 名称 + 启用
+        // 启用开关
+        var validSw = new ToggleSwitch { IsOn = EdgePage.GetBool(item, "Valid", true), MinWidth = 0, OnContent = "启用", OffContent = "停用", VerticalAlignment = VerticalAlignment.Center };
+        validSw.Toggled += (_, _) => { item["Valid"] = JsonValue.Create(validSw.IsOn); App.Config.Save(); };
+        Grid.SetColumn(validSw, 2); head.Children.Add(validSw);
+
+        // 展开箭头
+        var chevron = new Button
+        {
+            Content = "▸", FontSize = 12, MinWidth = 0, Padding = new Thickness(8, 2, 8, 2),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(chevron, 3); head.Children.Add(chevron);
+
+        // 展开内容：名称 + 动作
+        var body = new StackPanel { Spacing = 8 };
         var nameRow = new Grid { ColumnSpacing = 8 };
         nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
         nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         nameRow.Children.Add(new TextBlock { Text = "名称", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = UiKit.Secondary });
         var nameBox = new TextBox { Text = name, FontSize = 13, PlaceholderText = "菜单里显示的名字" };
         nameBox.TextChanged += (_, _) => { item["Name"] = JsonValue.Create(nameBox.Text); App.Config.Save(); };
         Grid.SetColumn(nameBox, 1); nameRow.Children.Add(nameBox);
-        var validSw = new ToggleSwitch { IsOn = EdgePage.GetBool(item, "Valid", true), MinWidth = 0, OnContent = "启用", OffContent = "停用", VerticalAlignment = VerticalAlignment.Center };
-        validSw.Toggled += (_, _) => { item["Valid"] = JsonValue.Create(validSw.IsOn); App.Config.Save(); };
-        Grid.SetColumn(validSw, 2); nameRow.Children.Add(validSw);
-        outer.Children.Add(nameRow);
+        body.Children.Add(nameRow);
 
-        // 动作编辑（分组则提示可留空）
         var actionArea = new StackPanel { Spacing = 6 };
         var label = isGroup ? "分组本身不含动作（下面的菜单项会成为它的子项）" : "点击后执行的动作";
         actionArea.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = UiKit.Secondary });
         if (actionsArr == null) { actionsArr = new JsonArray(); item["Actions"] = actionsArr; }
         actionArea.Children.Add(ActionEditor.Build(actionsArr, _ => App.Config.Save()));
-        outer.Children.Add(actionArea);
+        body.Children.Add(actionArea);
 
-        return UiKit.Card(outer, 4);
+        body.Visibility = Visibility.Collapsed;
+        chevron.Click += (_, _) =>
+        {
+            bool show = body.Visibility != Visibility.Visible;
+            body.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            chevron.Content = show ? "▾" : "▸";
+        };
+
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(head);
+        stack.Children.Add(body);
+        return UiKit.Card(stack, 4);
     }
 
     private static void Swap(JsonArray menu, int a, int b)
