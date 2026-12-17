@@ -1,12 +1,10 @@
 using Microsoft.UI.Xaml.Controls;
-using System.Collections.Generic;
-
 namespace MouseInk.App.Views;
 
 public sealed class CustomMatchPage : ContentControl
 {
     public CustomMatchPage()
     {
-        Content = new ListEditorPage("MatchCustom", "自定义匹配", "按程序覆盖配置（Name / Match / List）", new List<string> { "Name", "Match", "List" });
+        Content = new MatchCustomEditor("自定义匹配", "按程序覆盖配置：为指定程序单独设置手势规则（Name / Match / List）", "＋ 添加规则");
     }
 }
