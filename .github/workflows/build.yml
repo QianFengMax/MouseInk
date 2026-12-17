@@ -3,7 +3,11 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -33,29 +37,70 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Build (dotnet build keeps XAML .xbf/.pri)
+      - name: Build app
         shell: pwsh
         run: |
-          dotnet --version
           $arch = "${{ matrix.arch }}"
           $rid = if ($arch -eq 'arm64') { 'win-arm64' } else { 'win-x64' }
           dotnet build app/MouseInk.App/MouseInk.App.csproj -c Release -p:Platform=$arch -r $rid -p:WindowsAppSDKSelfContained=false -p:SelfContained=false
-          # 找真正的输出目录：含 MouseInk.App.exe 的目录
           $exe = Get-ChildItem "app/MouseInk.App/bin/$arch/Release" -Recurse -Filter 'MouseInk.App.exe' | Select-Object -First 1
           if (-not $exe) { throw "MouseInk.App.exe not found under bin/$arch/Release" }
           $dir = $exe.Directory.FullName
           Write-Output "OUTDIR=$dir"
-          Get-ChildItem $dir -Filter '*.xbf' | ForEach-Object { Write-Output "XBF $($_.Name)" }
-          Get-ChildItem $dir -Filter '*.pri' | ForEach-Object { Write-Output "PRI $($_.Name)" }
           Copy-Item "$dir\*" Dist -Recurse -Force
-          # 复制 Views 子目录（XBF）
           if (Test-Path "$dir\Views") { Copy-Item "$dir\Views" Dist -Recurse -Force }
           $size = (Get-ChildItem Dist -Recurse -File | Measure-Object Length -Sum).Sum
           Write-Output ("DIST_SIZE_MB={0}" -f [math]::Round($size/1MB,1))
 
-      - name: Upload artifact
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $arch = "${{ matrix.arch }}"
+          if ("${{ github.ref_type }}" -eq 'tag') { $ver = "${{ github.ref_name }}".TrimStart('v') } else { $ver = "0.0.${{ github.run_number }}" }
+          $candidates = @()
+          if (${env:ProgramFiles(x86)}) { $candidates += "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if ($env:ProgramFiles) { $candidates += "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found on runner" }
+          Write-Output "ISCC=$iscc"
+          Write-Output "VERSION=$ver ARCH=$arch"
+          & $iscc "/DMyAppVersion=$ver" "/DMyArch=$arch" "/DMySourceDir=$PWD\Dist" "/DMyOutputDir=$PWD\DistSetup" installer\MouseInk.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compile failed" }
+          Get-ChildItem DistSetup -File | ForEach-Object { Write-Output ("SETUP {0} {1}MB" -f $_.Name, [math]::Round($_.Length/1MB,1)) }
+
+      - name: Upload app artifact
         uses: actions/upload-artifact@v4
         with:
           name: MouseInk-${{ matrix.arch }}
           path: Dist/
           if-no-files-found: error
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MouseInk-${{ matrix.arch }}-setup
+          path: DistSetup/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: MouseInk-*-setup
+          path: setups
+          merge-multiple: true
+
+      - name: List files
+        run: ls -la setups
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: setups/*.exe
+          generate_release_notes: true
+          draft: false
+          prerelease: false
