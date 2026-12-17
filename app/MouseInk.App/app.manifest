@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:asmv1="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <application xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-    <asmv3:applicationSettings>
-      <asmv3:windowsSettings xmlns:ws2="http://schemas.microsoft.com/SMI/2005/WindowsSettings">
-        <ws2:dpiAwareness>PerMonitorV2</ws2:dpiAwareness>
-      </asmv3:windowsSettings>
-    </asmv3:applicationSettings>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
   </application>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>

@@ -9,7 +9,11 @@ static H_TRACE: AtomicIsize = AtomicIsize::new(0);
 static H_BANNER: AtomicIsize = AtomicIsize::new(0);
 static H_IME: AtomicIsize = AtomicIsize::new(0);
 static H_CAPS: AtomicIsize = AtomicIsize::new(0);
-static TRACE_COLOR: Mutex<u32> = Mutex::new(0x00E47542);
+static TRACE_COLOR: Mutex<u32> = Mutex::new(0x004275E4);
+/// 常驻轨迹画布（避免每帧分配 10MB DIB + 全屏扫 alpha）
+static TRACE_SURF: Mutex<Option<Surface>> = Mutex::new(None);
+/// 上一帧绘制区域（下一帧只清这一块）
+static TRACE_DIRTY: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static BANNER_TEXT: Mutex<(String, String, u32)> = Mutex::new((String::new(), String::new(), 0));
 static IME_TEXT: Mutex<String> = Mutex::new(String::new());
 static CAPS_TEXT: Mutex<String> = Mutex::new(String::new());
@@ -62,6 +66,7 @@ fn virtual_screen() -> (i32, i32, i32, i32) {
 // ============ 分层窗口基础 ============
 
 struct Surface { hdc: w::HDC, hbmp: w::HBITMAP, old: w::HGDIOBJ, bits: *mut u32, w: i32, h: i32 }
+unsafe impl Send for Surface {}
 
 fn make_surface(hwnd: w::HWND, wd: i32, ht: i32) -> Option<Surface> {
   unsafe {
@@ -86,21 +91,56 @@ fn make_surface(hwnd: w::HWND, wd: i32, ht: i32) -> Option<Surface> {
   }
 }
 
-fn push_surface(hwnd: w::HWND, s: &Surface, x: i32, y: i32) {
+fn push_surface_raw(hwnd: w::HWND, s: &Surface, x: i32, y: i32) {
   unsafe {
-    // GDI 绘制后 alpha 全 0：按亮度补 alpha
-    let n = (s.w * s.h) as usize;
+    let pt_dst = w::POINT { x, y };
+    let sz = (((s.h as isize) << 32) | (s.w as isize & 0xFFFFFFFF)) as isize;
+    let pt_src = w::POINT { x: 0, y: 0 };
+    let blend = w::BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+    w::UpdateLayeredWindow(hwnd, 0, &pt_dst, &sz, s.hdc, &pt_src, 0, &blend, w::LWA_ALPHA);
+  }
+}
+
+fn push_surface(hwnd: w::HWND, s: &Surface, x: i32, y: i32) {
+  // GDI 绘制后 alpha 全 0：按亮度补 alpha
+  let n = (s.w * s.h) as usize;
+  unsafe {
     for i in 0..n {
       let px = *s.bits.add(i);
       if px & 0x00FFFFFF != 0 {
         *s.bits.add(i) = px | 0xFF000000;
       }
     }
-    let pt_dst = w::POINT { x, y };
-    let sz = (((s.h as isize) << 32) | (s.w as isize & 0xFFFFFFFF)) as isize;
-    let pt_src = w::POINT { x: 0, y: 0 };
-    let blend = w::BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-    w::UpdateLayeredWindow(hwnd, 0, &pt_dst, &sz, s.hdc, &pt_src, 0, &blend, w::LWA_ALPHA);
+  }
+  push_surface_raw(hwnd, s, x, y);
+}
+
+/// 把 DIB 中指定矩形清为全透明（避免每帧清整屏）。
+fn clear_rect(s: &Surface, rc: (i32, i32, i32, i32)) {
+  let x0 = rc.0.clamp(0, s.w); let y0 = rc.1.clamp(0, s.h);
+  let x1 = rc.2.clamp(0, s.w); let y1 = rc.3.clamp(0, s.h);
+  if x1 <= x0 || y1 <= y0 { return; }
+  unsafe {
+    for y in y0..y1 {
+      let off = (y * s.w + x0) as usize;
+      std::ptr::write_bytes(s.bits.add(off), 0, (x1 - x0) as usize * 4);
+    }
+  }
+}
+
+/// 只给指定矩形内的非黑像素补 alpha（轨迹面积极小，避免全屏 240 万像素扫描）。
+fn alpha_rect(s: &Surface, rc: (i32, i32, i32, i32)) {
+  let x0 = rc.0.clamp(0, s.w); let y0 = rc.1.clamp(0, s.h);
+  let x1 = rc.2.clamp(0, s.w); let y1 = rc.3.clamp(0, s.h);
+  if x1 <= x0 || y1 <= y0 { return; }
+  unsafe {
+    for y in y0..y1 {
+      for x in x0..x1 {
+        let p = s.bits.add((y * s.w + x) as usize);
+        let px = *p;
+        if px & 0x00FFFFFF != 0 { *p = px | 0xFF000000; }
+      }
+    }
   }
 }
 
@@ -138,12 +178,16 @@ pub fn reset_gesture_color() {
     (mg.and_then(|x| x.get("RandColor")).and_then(Value::as_bool).unwrap_or(false),
      mg.and_then(|x| x.get("DrawColor")).and_then(Value::as_str).unwrap_or("#E47542").to_string())
   }).unwrap_or((false, "#E47542".into()));
+  // COLORREF = 0x00BBGGRR（GDI 颜色字节序是 BGR，不能按 0xRRGGBB 打包）
   let c = if rand {
     let r = (pseudo_rand() % 180 + 50) as u32;
     let g = (pseudo_rand() % 180 + 50) as u32;
     let b = (pseudo_rand() % 180 + 50) as u32;
-    (r << 16) | (g << 8) | b
-  } else { let (r,g,b) = rgb_parts(&draw); ((r as u32) << 16) | ((g as u32) << 8) | (b as u32) };
+    r | (g << 8) | (b << 16)
+  } else {
+    let (r, g, b) = rgb_parts(&draw);
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+  };
   *TRACE_COLOR.lock().unwrap() = c;
 }
 
@@ -156,10 +200,7 @@ pub fn render_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
   log_osd("render_trace called");
   if hwnd == 0 { return; }
-  let (points, active) = {
-    // 复用 engine 内部状态：通过公开接口取
-    engine::trace_points()
-  };
+  let (points, active) = engine::trace_points();
   if points.len() < 2 { return; }
   let (sw, sy, vw, vh) = virtual_screen();
   let (draw_trace, width, arrow, draw_result, font_size, offset, fail_color) = engine::with_config(|c| {
@@ -172,19 +213,52 @@ pub fn render_trace() {
   }).unwrap_or((true, 3, true, true, 26, 150, "#CAD0D3".into()));
 
   if !draw_trace && !draw_result { return; }
-  let Some(s) = make_surface(hwnd, vw, vh) else { return; };
+
+  // 常驻画布：尺寸不变就复用
+  let mut guard = TRACE_SURF.lock().unwrap();
+  let need_new = match guard.as_ref() { Some(s) => s.w != vw || s.h != vh, None => true };
+  if need_new {
+    if let Some(old) = guard.take() { free_surface(old); }
+    *TRACE_DIRTY.lock().unwrap() = None;
+    match make_surface(hwnd, vw, vh) {
+      Some(s) => { *guard = Some(s); }
+      None => return,
+    }
+  }
+  let s = guard.as_ref().unwrap();
+
+  // 先清上一帧脏区
+  if let Some(prev) = TRACE_DIRTY.lock().unwrap().take() { clear_rect(s, prev); }
+
+  let mut dirty: Option<(i32, i32, i32, i32)> = None;
+  let mut grow = |rc: (i32, i32, i32, i32)| {
+    dirty = Some(match dirty {
+      Some(d) => (d.0.min(rc.0), d.1.min(rc.1), d.2.max(rc.2), d.3.max(rc.3)),
+      None => rc,
+    });
+  };
+
   unsafe {
     if draw_trace {
       let color = *TRACE_COLOR.lock().unwrap();
       let pen = w::CreatePen(w::PS_SOLID, width, color);
       let old_pen = w::SelectObject(s.hdc, pen);
+      let line_pad = width + 2;
+      let arrow_pad = (6.0 * width as f64).max(10.0) as i32 + width + 3;
       for pair in points.windows(2) {
-        w::MoveToEx(s.hdc, pair[0].x - sw, pair[0].y - sy, std::ptr::null_mut());
-        w::LineTo(s.hdc, pair[1].x - sw, pair[1].y - sy);
+        let x0 = pair[0].x - sw; let y0 = pair[0].y - sy;
+        let x1 = pair[1].x - sw; let y1 = pair[1].y - sy;
+        w::MoveToEx(s.hdc, x0, y0, std::ptr::null_mut());
+        w::LineTo(s.hdc, x1, y1);
+        grow((x0.min(x1) - line_pad, y0.min(y1) - line_pad,
+              x0.max(x1) + line_pad, y0.max(y1) + line_pad));
       }
       if arrow && points.len() >= 3 {
         let a = points[points.len()-3]; let b = points[points.len()-1];
-        draw_arrow(s.hdc, a.x-sw, a.y-sy, b.x-sw, b.y-sy, width, color);
+        let ax = a.x - sw; let ay = a.y - sy; let bx = b.x - sw; let by = b.y - sy;
+        draw_arrow(s.hdc, ax, ay, bx, by, width, color);
+        grow((bx.min(ax) - arrow_pad, by.min(ay) - arrow_pad,
+              bx.max(ax) + arrow_pad, by.max(ay) + arrow_pad));
       }
       w::SelectObject(s.hdc, old_pen);
       w::DeleteObject(pen);
@@ -192,20 +266,30 @@ pub fn render_trace() {
     if draw_result {
       let (label, matched) = TRACE_LABEL.lock().unwrap().clone();
       if !label.is_empty() {
-        let (cr, cg, cb) = if matched { let c = *TRACE_COLOR.lock().unwrap();
-          (((c>>16)&0xFF) as u8, ((c>>8)&0xFF) as u8, (c&0xFF) as u8) } else { rgb_parts(&fail_color) };
+        // TRACE_COLOR 是 COLORREF(0x00BBGGRR)
+        let (cr, cg, cb) = if matched {
+          let c = *TRACE_COLOR.lock().unwrap();
+          ((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8)
+        } else { rgb_parts(&fail_color) };
         let em = (font_size.max(14) as f64 * 1.45) as i32;
         // 结果文字：主屏水平居中、距底 Offset
         let cx = w::GetSystemMetrics(w::SM_CXSCREEN) / 2;
         let screen_bottom = w::GetSystemMetrics(w::SM_CYSCREEN);
         let cy = (screen_bottom - offset.clamp(30, (vh - 60).max(30))).max(0) - sy;
-        draw_outlined_text(s.hdc, &label, cx, cy, em, (cr as u32)<<16 | (cg as u32)<<8 | (cb as u32));
+        draw_outlined_text(s.hdc, &label, cx, cy, em,
+          (cr as u32) | ((cg as u32) << 8) | ((cb as u32) << 16));
+        grow((0, cy - 8, vw, cy + em + 14));
       }
     }
     let _ = active;
   }
-  push_surface(hwnd, &s, virtual_screen().0, virtual_screen().1);
-  free_surface(s);
+
+  if let Some(d) = dirty {
+    alpha_rect(s, d);
+    *TRACE_DIRTY.lock().unwrap() = Some(d);
+  }
+  push_surface_raw(hwnd, s, sw, sy);
+  drop(guard);
   // 关键：WS_EX_LAYERED 窗口创建后一直隐藏，UpdateLayeredWindow 只更新像素但不显示
   unsafe {
     if w::IsWindowVisible(hwnd) == 0 { w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE); }
@@ -391,16 +475,16 @@ pub fn show_keycast(chord: &str, duration_ms: u32) {
     w::SetWindowPos(hwnd, w::HWND_TOPMOST, x, y, wndw, wndh, w::SWP_NOACTIVATE);
     let Some(s) = make_surface(hwnd, wndw, wndh) else { return; };
     let (br, bg_, bb) = rgb_parts(&bg);
-    draw_pill(s.hdc, 0, 0, wndw, wndh, 10, ((br as u32)<<16)|((bg_ as u32)<<8)|(bb as u32));
+    draw_pill(s.hdc, 0, 0, wndw, wndh, 10, (br as u32)|((bg_ as u32)<<8)|((bb as u32)<<16));
     let font = w::CreateFontW_manual(-fs, 700);
     let old = w::SelectObject(s.hdc, font);
     w::SetBkMode(s.hdc, w::TRANSPARENT);
     let wtext = w::wide(chord);
     let (cr, cg, cb2) = rgb_parts(&tc);
     let (sr, sg, sb) = rgb_parts(&sc);
-    w::SetTextColor(s.hdc, ((sr as u32)<<16)|((sg as u32)<<8)|(sb as u32));
+    w::SetTextColor(s.hdc, (sr as u32)|((sg as u32)<<8)|((sb as u32)<<16));
     w::TextOutW(s.hdc, 18 + 2, (wndh - th)/2 + 2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
-    w::SetTextColor(s.hdc, ((cr as u32)<<16)|((cg as u32)<<8)|(cb2 as u32));
+    w::SetTextColor(s.hdc, (cr as u32)|((cg as u32)<<8)|((cb2 as u32)<<16));
     w::TextOutW(s.hdc, 18, (wndh - th)/2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
     w::SelectObject(s.hdc, old); w::DeleteObject(font);
     push_surface(hwnd, &s, 0, 0);
