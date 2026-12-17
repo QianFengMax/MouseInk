@@ -398,8 +398,6 @@ extern "system" {
   pub fn GetWindowTextLengthW(hWnd: HWND) -> i32;
   pub fn GetClassNameW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
   pub fn EnumWindows(lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
-  pub fn EnumThreadWindows(dwThreadId: u32, lpfn: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
-  pub fn GetCurrentThreadId() -> u32;
   pub fn SetMenuInfo(hMenu: isize, lpcmi: *const MENUINFO) -> i32;
   pub fn IsWindowVisible(hWnd: HWND) -> i32;
   pub fn GetSystemMetrics(nIndex: i32) -> i32;

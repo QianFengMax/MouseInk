@@ -15,7 +15,6 @@ pub const WM_RENDER_TRACE: u32 = w::WM_APP + 107;
 pub const WM_UPDATE_CAPSLOCK: u32 = w::WM_APP + 108;
 pub const TIMER_CAPS_UNLOCK: usize = 9101;
 pub const TIMER_CHECK_IME: usize = 9102;
-pub const TIMER_MENU_STRIP_BORDER: usize = 9103;
 pub const ID_TRAY_PAUSE: usize = 1001;
 pub const ID_TRAY_SETTINGS: usize = 1002;
 pub const ID_TRAY_RELOAD: usize = 1003;
@@ -334,7 +333,6 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
     w::WM_TIMER => {
       match wp {
         TIMER_CHECK_IME => { crate::osd::update_ime_and_caps(false); }
-        TIMER_MENU_STRIP_BORDER => { crate::tray::on_menu_shown_timer(h); }
         TIMER_CAPS_UNLOCK => {
           w::KillTimer(h, TIMER_CAPS_UNLOCK);
           if crate::osd::caps_lock_on() { crate::osd::send_caps_toggle(); }
