@@ -57,6 +57,7 @@ impl Config {
     let mut v: Value = serde_json::from_str(s)?;
     if !v.is_object() { v = json!({}); }
     merge_defaults(&mut v);
+    repair_structural(&mut v);
     Ok(Self { raw: v })
   }
   pub fn to_json_string(&self) -> String { serde_json::to_string_pretty(&self.raw).unwrap_or_else(|_| "{}".into()) }
@@ -132,6 +133,36 @@ fn merge_defaults(v: &mut Value) {
   let obj = v.as_object_mut().unwrap();
   for (k, val) in default_config_json().as_object().unwrap() {
     obj.entry(k.clone()).or_insert_with(|| val.clone());
+  }
+}
+
+/// 按默认配置的「形状」纠正结构性键的类型（仅修容器类型，不覆盖用户标量值）。
+/// 旧版设置界面曾把 WheelEdge/HotCorner 对象误存成数组，导致边缘滚动/触发角失效，这里自动修复。
+fn repair_structural(v: &mut Value) {
+  let def = default_config_json();
+  repair_shape(v, &def);
+}
+
+fn repair_shape(cur: &mut Value, def: &Value) {
+  match def {
+    Value::Object(dob) => {
+      if !cur.is_object() {
+        // 期望对象却是数组/标量：整体用默认对象替换
+        *cur = Value::Object(dob.clone());
+        return;
+      }
+      let co = cur.as_object_mut().unwrap();
+      for (k, dv) in dob {
+        match co.get_mut(k) {
+          Some(cv) => repair_shape(cv, dv),
+          None => { co.insert(k.clone(), dv.clone()); }
+        }
+      }
+    }
+    Value::Array(darr) => {
+      if !cur.is_array() { *cur = Value::Array(darr.clone()); }
+    }
+    _ => {}
   }
 }
 
