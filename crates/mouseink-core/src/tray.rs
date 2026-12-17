@@ -237,6 +237,57 @@ pub fn draw_item(hwnd: w::HWND, dis: &w::DRAWITEMSTRUCT, item: &MenuItem) {
   }
 }
 
+/// 菜单窗口的子类过程：把非客户区压成 0，去掉系统绘制的那圈浅色边框。
+unsafe extern "system" fn menu_subclass(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
+  if msg == w::WM_NCCALCSIZE && wp != 0 {
+    return 0;
+  }
+  let old = MENU_OLD_PROC.load(Ordering::SeqCst);
+  w::CallWindowProcW(old, h, msg, wp, lp)
+}
+
+static MENU_OLD_PROC: AtomicIsize = AtomicIsize::new(0);
+
+/// 给当前线程弹出的菜单窗口挂子类化（菜单窗口由 TrackPopupMenu 在本线程创建）。
+/// 返回 true 表示本轮已处理（或此前已处理过）菜单窗口。
+fn strip_menu_border() -> bool {
+  if MENU_FOUND.load(Ordering::SeqCst) { return true; }
+  unsafe { w::EnumThreadWindows(w::GetCurrentThreadId(), Some(enum_menu_proc), 0); }
+  MENU_FOUND.load(Ordering::SeqCst)
+}
+
+static MENU_FOUND: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "system" fn enum_menu_proc(h: w::HWND, _l: isize) -> i32 {
+  // 菜单窗口类名固定为 #32768
+  let mut buf = [0u16; 32];
+  let n = w::GetClassNameW(h, buf.as_mut_ptr(), 32);
+  if n > 0 {
+    let cls = String::from_utf16_lossy(&buf[..n as usize]);
+    if cls == "#32768" {
+      let old = w::SetWindowLongPtrW(h, w::GWLP_WNDPROC, menu_subclass as usize as isize);
+      if old != 0 {
+        MENU_OLD_PROC.store(old, Ordering::SeqCst);
+        MENU_FOUND.store(true, Ordering::SeqCst);
+        // 让窗口重算非客户区并重绘
+        w::SetWindowPos(h, 0, 0, 0, 0, 0,
+          w::SWP_NOMOVE | w::SWP_NOSIZE | w::SWP_NOZORDER | w::SWP_NOACTIVATE | w::SWP_FRAMECHANGED);
+        tlog(&format!("menu: subclass installed on 0x{:X} old=0x{:X}", h, old));
+      } else {
+        tlog(&format!("menu: subclass FAILED on 0x{:X} err={}", h, w::GetLastError()));
+      }
+    }
+  }
+  1
+}
+
+/// 菜单弹出后由定时器反复调用（菜单窗口可能晚于定时器出现）；成功后自动停表。
+pub fn on_menu_shown_timer(hwnd: w::HWND) {
+  if strip_menu_border() {
+    unsafe { w::KillTimer(hwnd, engine::TIMER_MENU_STRIP_BORDER); }
+  }
+}
+
 pub fn show_menu() {
   let hwnd = engine::main_hwnd();
   if hwnd == 0 { return; }
@@ -275,8 +326,13 @@ pub fn show_menu() {
     let mut pt = w::POINT::default();
     w::GetCursorPos(&mut pt);
     w::SetForegroundWindow(hwnd);
+    MENU_FOUND.store(false, Ordering::SeqCst);
+    // 菜单窗口由 TrackPopupMenu 在内部创建并进入模态循环，这里先挂一个一次性定时器，
+    // 在模态循环内去掉它自带的浅色边框（WM_NCCALCSIZE）。
+    w::SetTimer(hwnd, engine::TIMER_MENU_STRIP_BORDER, 30, std::ptr::null_mut());
     let cmd = w::TrackPopupMenu(menu, w::TPM_RETURNCMD | w::TPM_NONOTIFY | w::TPM_RIGHTBUTTON,
       pt.x, pt.y, 0, hwnd, std::ptr::null());
+    w::KillTimer(hwnd, engine::TIMER_MENU_STRIP_BORDER);
     w::DestroyMenu(menu);
     drop(keep);
     if cmd > 0 { w::PostMessageW(hwnd, w::WM_COMMAND, cmd as usize, 0); }

@@ -68,6 +68,13 @@ impl Default for DWM_THUMBNAIL_PROPERTIES {
 #[repr(C)] #[derive(Clone, Copy, Default)]
 pub struct MSLLHOOKSTRUCT { pub pt: POINT, pub mouseData: u32, pub flags: u32, pub time: u32, pub dwExtraInfo: usize }
 
+/// 菜单信息（SetMenuInfo）
+#[repr(C)] #[derive(Clone, Copy, Default)]
+pub struct MENUINFO {
+  pub cbSize: u32, pub fMask: u32, pub dwStyle: u32, pub cyMax: u32,
+  pub hbrBack: isize, pub dwContextHelpID: u32, pub dwMenuData: isize,
+}
+
 /// 自绘菜单：测量消息结构（WM_MEASUREITEM）
 #[repr(C)] #[derive(Clone, Copy, Default)]
 pub struct MEASUREITEMSTRUCT {
@@ -219,6 +226,13 @@ pub const GA_ROOTOWNER: u32 = 3;
 pub const SM_CXSMICON: i32 = 49;
 pub const SM_CYSMICON: i32 = 50;
 pub const GCLP_HICON: i32 = -14;
+pub const WM_NCCALCSIZE: u32 = 0x0083;
+pub const WM_INITMENUPOPUP: u32 = 0x0117;
+pub const WM_ENTERIDLE: u32 = 0x0121;
+// MENUINFO
+pub const MIM_BACKGROUND: u32 = 0x00000002;
+pub const MIM_STYLE: u32 = 0x00000010;
+pub const MNS_NOCHECK: u32 = 0x80000000;
 pub const TPM_RETURNCMD: u32 = 0x0100;
 pub const TPM_NONOTIFY: u32 = 0x0080;
 pub const TPM_RIGHTBUTTON: u32 = 0x0002;
@@ -295,6 +309,7 @@ pub const SWP_NOSIZE: u32 = 0x0001;
 pub const SWP_NOMOVE: u32 = 0x0002;
 pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const SWP_SHOWWINDOW: u32 = 0x0040;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
 
 pub const PS_SOLID: i32 = 0;
 pub const TRANSPARENT: i32 = 1;
@@ -383,6 +398,9 @@ extern "system" {
   pub fn GetWindowTextLengthW(hWnd: HWND) -> i32;
   pub fn GetClassNameW(hWnd: HWND, lpString: *mut u16, nMaxCount: i32) -> i32;
   pub fn EnumWindows(lpEnumFunc: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
+  pub fn EnumThreadWindows(dwThreadId: u32, lpfn: Option<unsafe extern "system" fn(HWND, LPARAM) -> i32>, lParam: LPARAM) -> i32;
+  pub fn GetCurrentThreadId() -> u32;
+  pub fn SetMenuInfo(hMenu: isize, lpcmi: *const MENUINFO) -> i32;
   pub fn IsWindowVisible(hWnd: HWND) -> i32;
   pub fn GetSystemMetrics(nIndex: i32) -> i32;
   pub fn LoadCursorW(hInst: HINSTANCE, lpCursorName: isize) -> HCURSOR;
@@ -494,7 +512,7 @@ extern "system" {
   pub fn BitBlt(hdcDst: HDC, x: i32, y: i32, cx: i32, cy: i32, hdcSrc: HDC, x1: i32, y1: i32, rop: u32) -> i32;
   pub fn CreateDIBSection(hdc: HDC, pbmi: *const BITMAPINFO, usage: u32, ppvBits: *mut *mut c_void, hSection: isize, offset: u32) -> HBITMAP;
   pub fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> isize;
-  pub fn SetDeviceGammaRamp(hdc: HDC, lpRamp: *const c_void) -> i32;
+  // 注意：不使用 SetDeviceGammaRamp（伽马调节），亮度统一走 WMI 硬件亮度（见 C# BrightnessService）。
   pub fn CreateFontIndirectW(lf: *const LOGFONTW) -> HGDIOBJ;
   pub fn CreateFontW(cHeight: i32, cWidth: i32, cEscapement: i32, cOrientation: i32, cWeight: i32,
     bItalic: u32, bUnderline: u32, bStrikeOut: u32, iCharSet: u32, iOutPrecision: u32,

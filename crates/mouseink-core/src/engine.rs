@@ -2,7 +2,7 @@
 //! 规格来源：docs/RE/main.md
 use crate::{actions, config::Config, recognizer, winapi as w};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const WM_TRAYICON: u32 = w::WM_APP + 101;
@@ -15,6 +15,7 @@ pub const WM_RENDER_TRACE: u32 = w::WM_APP + 107;
 pub const WM_UPDATE_CAPSLOCK: u32 = w::WM_APP + 108;
 pub const TIMER_CAPS_UNLOCK: usize = 9101;
 pub const TIMER_CHECK_IME: usize = 9102;
+pub const TIMER_MENU_STRIP_BORDER: usize = 9103;
 pub const ID_TRAY_PAUSE: usize = 1001;
 pub const ID_TRAY_SETTINGS: usize = 1002;
 pub const ID_TRAY_RELOAD: usize = 1003;
@@ -291,7 +292,7 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
     WM_SHOW_ADD_GESTURE => { crate::addgesture::show_last(); 0 }
     WM_TRAYICON => {
       if lp as u32 == w::WM_RBUTTONUP { crate::tray::show_menu(); }
-      else if lp as u32 == w::WM_LBUTTONDBLCLK { hidden_tray_show_all(); }
+      else if lp as u32 == w::WM_LBUTTONDBLCLK { crate::notify::open_settings(); }
       0
     }
     w::WM_MEASUREITEM => {
@@ -333,6 +334,7 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
     w::WM_TIMER => {
       match wp {
         TIMER_CHECK_IME => { crate::osd::update_ime_and_caps(false); }
+        TIMER_MENU_STRIP_BORDER => { crate::tray::on_menu_shown_timer(h); }
         TIMER_CAPS_UNLOCK => {
           w::KillTimer(h, TIMER_CAPS_UNLOCK);
           if crate::osd::caps_lock_on() { crate::osd::send_caps_toggle(); }
@@ -841,38 +843,43 @@ unsafe extern "system" fn kbd_proc(code: i32, wp: usize, lp: isize) -> isize {
   w::CallNextHookEx(hook, code, wp, lp)
 }
 
-pub fn adjust_brightness(dir: &str) {
-  // 原版逻辑（反编译 FUN_0045edca）：up = +5, down = -5, 其它（DEFAULT）= 100，然后 clamp [0,100]
-  let cur = {
-    let mut st = STATE.lock().unwrap();
-    let v = match dir.to_ascii_lowercase().as_str() {
-      "up" => (st.brightness + 5).clamp(0, 100),
-      "down" => (st.brightness - 5).clamp(0, 100),
-      _ => 100,
-    };
-    st.brightness = v;
-    v
-  };
-  apply_gamma(cur);
-  let msg = format!("当前亮度 {cur}%");
-  crate::osd::show_banner("MouseInc", &msg, 1800);
-}
+/// 亮度回调（宿主 C# 用 WMI 调整真实硬件亮度）。不使用伽马调节。
+static BRIGHT_CB: AtomicUsize = AtomicUsize::new(0);
 
-fn apply_gamma(pct: i32) {
-  unsafe {
-    let factor = (pct.clamp(10, 100) as f64) / 100.0;
-    let mut ramp = [0u16; 256 * 3];
-    for i in 0..256 {
-      let v = ((i as f64) * 256.0 * factor).clamp(0.0, 65535.0) as u16;
-      ramp[i] = v; ramp[256 + i] = v; ramp[512 + i] = v;
-    }
-    let hdc = w::GetDC(0);
-    w::SetDeviceGammaRamp(hdc, ramp.as_ptr() as *const core::ffi::c_void);
-    w::ReleaseDC(0, hdc);
+pub fn set_brightness_callback(cb: usize) { BRIGHT_CB.store(cb, Ordering::SeqCst); }
+
+/// 宿主回报当前屏幕亮度，用于同步缓存（避免用硬编码 100 当起点）。
+pub fn sync_brightness(current: i32) {
+  if (0..=100).contains(&current) {
+    STATE.lock().unwrap().brightness = current;
   }
 }
 
+pub fn adjust_brightness(dir: &str) {
+  // 逻辑：up = +5，down = -5，其它（DEFAULT）= 100，clamp [0,100]
+  let target = {
+    let st = STATE.lock().unwrap();
+    match dir.to_ascii_lowercase().as_str() {
+      "up" => (st.brightness + 5).clamp(0, 100),
+      "down" => (st.brightness - 5).clamp(0, 100),
+      _ => 100,
+    }
+  };
+  let cb = BRIGHT_CB.load(Ordering::SeqCst);
+  if cb == 0 {
+    log_start("brightness: no host callback registered");
+    return;
+  }
+  let f: extern "C" fn(i32) = unsafe { std::mem::transmute(cb) };
+  f(target);
+  log_start(&format!("brightness: request {} -> {}", dir, target));
+}
+
+/// 停止时把亮度恢复到 100（仅在曾改动过时）
 fn restore_brightness() {
   let changed = { let mut st = STATE.lock().unwrap(); if st.brightness != 100 { st.brightness = 100; true } else { false } };
-  if changed { apply_gamma(100); }
+  if changed {
+    let cb = BRIGHT_CB.load(Ordering::SeqCst);
+    if cb != 0 { let f: extern "C" fn(i32) = unsafe { std::mem::transmute(cb) }; f(100); }
+  }
 }

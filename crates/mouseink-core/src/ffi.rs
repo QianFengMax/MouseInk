@@ -108,6 +108,14 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
 #[no_mangle] pub extern "C" fn mi_set_ocr_callback(cb: Option<extern "C" fn(*const u8, usize)>) {
   crate::ocr::set_callback(cb.map(|f| f as usize).unwrap_or(0));
 }
+/// 设置亮度回调：宿主（C#）用 WMI WmiSetBrightness 调硬件亮度，返回新的亮度百分比。
+#[no_mangle] pub extern "C" fn mi_set_brightness_callback(cb: Option<extern "C" fn(i32)>) {
+  crate::engine::set_brightness_callback(cb.map(|f| f as usize).unwrap_or(0));
+}
+/// 宿主回传当前屏幕亮度，供核心同步 cached 值。
+#[no_mangle] pub extern "C" fn mi_brightness_report(current: i32) {
+  crate::engine::sync_brightness(current);
+}
 #[no_mangle] pub unsafe extern "C" fn mi_ocr_result(text: *const c_char) {
   crate::ocr::finish(cstr(text));
 }

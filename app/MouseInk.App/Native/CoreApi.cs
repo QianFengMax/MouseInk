@@ -84,6 +84,7 @@ internal static unsafe class CoreApi
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnStringDelegate(IntPtr s);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnErrorDelegate(int code, IntPtr msg);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnOcrImageDelegate(IntPtr data, UIntPtr len);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void OnBrightnessDelegate(int percent);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_start")] public static extern int mi_start();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_stop")] public static extern void mi_stop();
@@ -161,6 +162,27 @@ internal static unsafe class CoreApi
         var p = Utf8(message ?? "");
         try { mi_ocr_error_raw((byte*)p); } finally { Marshal.FreeHGlobal(p); }
     }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_set_brightness_callback")]
+    private static extern void mi_set_brightness_callback_raw(IntPtr cb);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_brightness_report")]
+    private static extern void mi_brightness_report_raw(int current);
+
+    private static Action<int>? _brightness;
+    private static readonly OnBrightnessDelegate _brightnessCb = percent => _brightness?.Invoke(percent);
+
+    public static void SetBrightnessHandler(Action<int> handler)
+    {
+        _brightness = handler;
+        mi_set_brightness_callback_raw(Marshal.GetFunctionPointerForDelegate(_brightnessCb));
+        // 把实际亮度同步给核心，避免核心用硬编码 100 当起点
+        var cur = Services.BrightnessService.GetCurrent();
+        if (cur >= 0) mi_brightness_report_raw(cur);
+    }
+    public static void ReportBrightness(int current) => mi_brightness_report_raw(current);
+
+    /// <summary>诊断日志写入 core.log（由 Rust 落盘）</summary>
+    public static Action<string>? LogDiag;
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "mi_execute_action")] private static extern int mi_execute_action_raw(byte* actionJson);
     public static bool ExecuteAction(string actionJson)

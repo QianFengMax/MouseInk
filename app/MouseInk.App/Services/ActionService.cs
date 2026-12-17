@@ -19,6 +19,7 @@ public sealed class ActionService
             capture: HandleCapture,
             error: (code, msg) => System.Diagnostics.Debug.WriteLine($"[core:{code}] {msg}"));
         CoreApi.SetOcrHandler(OcrService.Recognize);
+        CoreApi.SetBrightnessHandler(BrightnessService.OnCoreRequest);
         System.Threading.Tasks.Task.Run(() => CoreApi.mi_start());
     }
 
