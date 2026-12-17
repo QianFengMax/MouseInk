@@ -500,16 +500,6 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
   let alt_held = (alt_raw & 0x8000u16 as i16) != 0;
   let pt = m.pt;
 
-  if msg == w::WM_MOUSEWHEEL {
-    let dlog = ((m.mouseData >> 16) as i16) as i32;
-    let fg = w::GetForegroundWindow();
-    let rb = STATE.lock().unwrap().rbutton_down;
-    log_start(&format!(
-      "wheel: pt=({},{}) delta={} alt_raw=0x{:04X} alt_held={} edge={} rbtn={} wheel_alt={} edge_open={} switch={} fg=0x{:X} cls={} exe={}",
-      pt.x, pt.y, dlog, alt_raw as u16, alt_held, detect_screen_edge(pt), rb,
-      wheel_alt, wheel_edge_open, wheel_switch, fg, hwnd_class(fg), window_exe_name(fg)));
-  }
-
   if msg == w::WM_LBUTTONDOWN {
     { let mut st = STATE.lock().unwrap(); st.lbutton_down = true; st.lbutton_start = pt; st.lbutton_tick = now_ms(); }
     if quick_jump {
@@ -630,7 +620,6 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
           if need_push { st.points.push(pt); }
           if !st.trace_render_pending {
             st.trace_render_pending = true;
-          log_start(&format!("mouse: pts={} post render", st.points.len()));
             let hwnd = MAIN_HWND.load(Ordering::SeqCst);
             if hwnd != 0 { w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0); }
           }
