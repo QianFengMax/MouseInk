@@ -167,7 +167,7 @@ internal static class ActionEditor
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 row.Children.Add(new TextBlock { Text = def.ParamLabels[pi], FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = UiKit.Secondary });
-                UIElement editor;
+                FrameworkElement editor;
                 if (opts != null && pi == 0)
                 {
                     var cb = new ComboBox { FontSize = 13, HorizontalAlignment = HorizontalAlignment.Stretch };
