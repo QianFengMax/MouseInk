@@ -248,33 +248,27 @@ pub fn show_menu() {
     // 所有自绘项的 Box 必须存活到菜单关闭
     let mut keep: Vec<Box<MenuItem>> = Vec::new();
 
-    let mut add = |id: usize, text: &str, checked: bool, enabled: bool| {
-      let item = Box::new(MenuItem { text: w::wide(text), checked, enabled, is_separator: false });
+    // 统一入口：自绘分隔线也用 OWNERDRAW，避免系统 MF_SEPARATOR 在自绘菜单里被拉成一条大空白带
+    let mut add = |id: usize, text: &str, checked: bool, enabled: bool, is_separator: bool| {
+      let item = Box::new(MenuItem { text: w::wide(text), checked, enabled, is_separator });
       let data = &*item as *const MenuItem as *const u16;
       keep.push(item);
       let mut flags = w::MF_OWNERDRAW;
       if !enabled { flags |= w::MF_GRAYED; }
       w::AppendMenuW(menu, flags, id, data);
     };
-    // 自绘分隔线：避免系统 MF_SEPARATOR 在自绘菜单里被拉成一条大空白带
-    let sep = || {
-      let item = Box::new(MenuItem { text: w::wide(""), checked: false, enabled: true, is_separator: true });
-      let data = &*item as *const MenuItem as *const u16;
-      keep.push(item);
-      w::AppendMenuW(menu, w::MF_OWNERDRAW, 0, data);
-    };
 
-    add(engine::ID_TRAY_AUTORUN, "开机启动(&A)", autorun, true);
-    sep();
-    add(engine::ID_TRAY_SETTINGS, "设置(&S)...", false, true);
-    add(engine::ID_TRAY_RELOAD, "重新加载配置(&R)", false, true);
-    add(engine::ID_TRAY_PAUSE, "暂停/恢复(&P)", paused, true);
-    sep();
-    add(engine::ID_TRAY_MANUAL, "使用手册(&H)", false, true);
-    add(engine::ID_TRAY_UPDATE, "检查更新(&U)", false, true);
-    add(engine::ID_TRAY_ABOUT, "关于(&B)", false, true);
-    sep();
-    add(engine::ID_TRAY_EXIT, "退出(&X)", false, true);
+    add(engine::ID_TRAY_AUTORUN, "开机启动(&A)", autorun, true, false);
+    add(0, "", false, true, true);
+    add(engine::ID_TRAY_SETTINGS, "设置(&S)...", false, true, false);
+    add(engine::ID_TRAY_RELOAD, "重新加载配置(&R)", false, true, false);
+    add(engine::ID_TRAY_PAUSE, "暂停/恢复(&P)", paused, true, false);
+    add(0, "", false, true, true);
+    add(engine::ID_TRAY_MANUAL, "使用手册(&H)", false, true, false);
+    add(engine::ID_TRAY_UPDATE, "检查更新(&U)", false, true, false);
+    add(engine::ID_TRAY_ABOUT, "关于(&B)", false, true, false);
+    add(0, "", false, true, true);
+    add(engine::ID_TRAY_EXIT, "退出(&X)", false, true, false);
     drop(add);
 
     tlog("show owner-draw popup");
