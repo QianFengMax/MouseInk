@@ -80,10 +80,17 @@ public static class BrightnessService
     }
 
     /// <summary>由核心回调（mi_set_brightness_callback）触发。
-    /// 不再回传亮度：核心已做乐观更新（写目标值），逐次回传反而会覆盖它，
-    /// 导致连续快速滚动时"滚很多下只变一格"。</summary>
+    /// 注意：不要回传 ReportBrightness（核心已乐观更新，回传会干扰缓存）；
+    /// 只在真正设置成功后回传 BrightnessApplied，让核心弹 OSD，保证显示的数值真实。</summary>
     public static void OnCoreRequest(int percent)
     {
-        System.Threading.Tasks.Task.Run(() => Set(percent));
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                if (Set(percent)) CoreApi.BrightnessApplied(percent);
+            }
+            catch { }
+        });
     }
 }

@@ -511,6 +511,7 @@ extern "system" {
   pub fn BitBlt(hdcDst: HDC, x: i32, y: i32, cx: i32, cy: i32, hdcSrc: HDC, x1: i32, y1: i32, rop: u32) -> i32;
   pub fn CreateDIBSection(hdc: HDC, pbmi: *const BITMAPINFO, usage: u32, ppvBits: *mut *mut c_void, hSection: isize, offset: u32) -> HBITMAP;
   pub fn CreateRoundRectRgn(x1: i32, y1: i32, x2: i32, y2: i32, w: i32, h: i32) -> isize;
+pub fn SetWindowRgn(hWnd: HWND, hRgn: isize, bRedraw: i32) -> i32;
   // 注意：不使用 SetDeviceGammaRamp（伽马调节），亮度统一走 WMI 硬件亮度（见 C# BrightnessService）。
   pub fn CreateFontIndirectW(lf: *const LOGFONTW) -> HGDIOBJ;
   pub fn CreateFontW(cHeight: i32, cWidth: i32, cEscapement: i32, cOrientation: i32, cWeight: i32,
