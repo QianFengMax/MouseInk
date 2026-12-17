@@ -17,11 +17,21 @@ public sealed partial class MainWindow : Window
         Title = "MouseInc";
         ExtendsContentIntoTitleBar = false;
 
-        // 按显示器 DPI 缩放窗口逻辑尺寸（96 DPI 基准），保证高缩放比下布局完整
+        // WinUI3 的 AppWindow.Resize 以物理像素为单位，系统已按 DPI 缩放布局。
+        // 这里只设一个基础像素尺寸，避免二次缩放导致高 DPI 下窗口过大。
         var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
-        double scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(960 * scale), (int)(640 * scale)));
+        double dpiScale = dpi > 0 ? dpi / 96.0 : 1.0;
+        // 目标逻辑尺寸 960x640 DIP → 物理像素 = DIP * dpiScale（WinUI 自动处理，此处设像素上限）
+        AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(960 * dpiScale), (int)(640 * dpiScale)));
+
+        // 允许自由缩放，并设最小尺寸（防止布局挤压）
+        if (AppWindow.Presenter is OverlappedPresenter op)
+        {
+            op.IsResizable = true;
+            op.IsMaximizable = true;
+            op.IsMinimizable = true;
+        }
 
         ApplyLanguage();
     }

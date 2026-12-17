@@ -7,9 +7,10 @@
         <NavigationView x:Name="Nav"
                         IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False"
-                        PaneDisplayMode="Left"
+                        PaneDisplayMode="Auto"
                         OpenPaneLength="200"
                         CompactPaneLength="48"
+                        IsPaneOpen="True"
                         IsPaneToggleButtonVisible="True"
                         SelectionChanged="Nav_SelectionChanged"
                         Loaded="Nav_Loaded">
