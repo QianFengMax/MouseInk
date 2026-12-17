@@ -4,7 +4,7 @@ use crate::engine;
 use crate::winapi as w;
 use std::sync::Mutex;
 
-const SHADOW_MARGIN: i32 = 10;
+// 贴图窗口不再使用阴影边距（主人反馈蓝框难看，已改为纯图片显示）
 
 struct SelectState {
   start: w::POINT, end: w::POINT, dragging: bool, accepted: bool,
@@ -202,13 +202,52 @@ unsafe extern "system" fn sel_proc(h: w::HWND, msg: u32, wp: usize, lp: isize) -
   }
 }
 
-// ---------- 贴图 / PiP ----------
-struct StickState { hbm: w::HBITMAP, scale: f64 }
+// ---------- 贴图（Stick） ----------
+//
+// 修自上一版的问题：
+//  1) 闪退：原用 32 位 SetWindowLongW 存状态指针，64 位下被截断；且 WM_DESTROY 释放后
+//     迟到的 WM_MOUSEWHEEL 仍访问旧指针。改用 SetWindowLongPtrW，销毁时置空并摘除登记。
+//  2) 卡顿：原滚轮每帧 CreateDIBSection + 全图像素扫描。改为缓存 DIB 表面，
+//     仅缩放导致尺寸变化时重建；内容用 StretchBlt 直接画，只对内容区补 alpha。
+//  3) 蓝线框：原用 CreateSolidBrush(0x00550000)+Rectangle 当"阴影"，成了深蓝描边。
+//     现在窗口不留边距、不画阴影/边框，只有图片本身。
+//  4) stick_from_clipboard 里两处 CreateCompatibleDC 泄漏。
+struct StickState {
+  hbm: w::HBITMAP, // 源位图（所有权归本结构）
+  scale: f64,
+  dib: w::HBITMAP, // 渲染缓存
+  mem: w::HDC,
+  old: w::HGDIOBJ,
+  bits: *mut u32,
+  w: i32, h: i32,
+}
+
 static STICKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+unsafe fn bitmap_width(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.0 }
+unsafe fn bitmap_height(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.1 }
+unsafe fn get_bitmap(h: w::HBITMAP, out: &mut (i32, i32)) {
+  #[repr(C)] struct BITMAP { bmType: i32, bmWidth: i32, bmHeight: i32, bmWidthBytes: i32, bmPlanes: u16, bmBitsPixel: u16, bmBits: *mut core::ffi::c_void }
+  let mut bm: BITMAP = std::mem::zeroed();
+  w::GetObjectW(h, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut core::ffi::c_void);
+  out.0 = bm.bmWidth; out.1 = bm.bmHeight;
+}
+
+unsafe fn stick_free_cache(st: &mut StickState) {
+  if st.mem != 0 {
+    if st.old != 0 { w::SelectObject(st.mem, st.old); }
+    w::DeleteDC(st.mem);
+    st.mem = 0; st.old = 0;
+  }
+  if st.dib != 0 { w::DeleteObject(st.dib); st.dib = 0; }
+  st.bits = std::ptr::null_mut();
+  st.w = 0; st.h = 0;
+}
 
 fn create_stick(hbm: w::HBITMAP, x: i32, y: i32) {
   unsafe {
     let wd = bitmap_width(hbm); let ht = bitmap_height(hbm);
+    if wd <= 0 || ht <= 0 { delete_bitmap(hbm); return; }
     let cls = w::wide("MouseIncStickWnd");
     let wc = w::WNDCLASSEXW {
       cbSize: std::mem::size_of::<w::WNDCLASSEXW>() as u32,
@@ -221,81 +260,94 @@ fn create_stick(hbm: w::HBITMAP, x: i32, y: i32) {
     let empty_title = w::wide("");
     let hwnd = w::CreateWindowExW(w::WS_EX_LAYERED | w::WS_EX_TOPMOST | w::WS_EX_TOOLWINDOW,
       cls.as_ptr(), empty_title.as_ptr(), w::WS_POPUP | w::WS_VISIBLE,
-      x - SHADOW_MARGIN, y - SHADOW_MARGIN, wd + SHADOW_MARGIN*2, ht + SHADOW_MARGIN*2,
-      0, 0, 0, std::ptr::null_mut());
+      x, y, wd, ht, 0, 0, 0, std::ptr::null_mut());
     if hwnd == 0 { delete_bitmap(hbm); return; }
-    let st = Box::into_raw(Box::new(StickState { hbm, scale: 1.0 }));
-    w::SetWindowLongW(hwnd, -21, st as isize as i32);
-    render_stick(hwnd, &*st);
+    let st = Box::into_raw(Box::new(StickState {
+      hbm, scale: 1.0, dib: 0, mem: 0, old: 0, bits: std::ptr::null_mut(), w: 0, h: 0,
+    }));
+    w::SetWindowLongPtrW(hwnd, -21, st as isize);
+    STICKS.lock().unwrap().push(hwnd as usize);
+    render_stick(hwnd, st);
   }
 }
 
-unsafe fn bitmap_width(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.0 }
-unsafe fn bitmap_height(h: w::HBITMAP) -> i32 { let mut b = (0i32, 0i32); get_bitmap(h, &mut b); b.1 }
-unsafe fn get_bitmap(h: w::HBITMAP, out: &mut (i32, i32)) {
-  // 用 GetObjectW 取 BITMAP 结构（前 20 字节内是 宽/高）
-  #[repr(C)] struct BITMAP { bmType: i32, bmWidth: i32, bmHeight: i32, bmWidthBytes: i32, bmPlanes: u16, bmBitsPixel: u16, bmBits: *mut core::ffi::c_void }
-  let mut bm: BITMAP = std::mem::zeroed();
-  w::GetObjectW(h, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut core::ffi::c_void);
-  out.0 = bm.bmWidth; out.1 = bm.bmHeight;
+unsafe fn stick_state(h: w::HWND) -> *mut StickState {
+  w::GetWindowLongPtrW(h, -21) as *mut StickState
 }
 
-unsafe fn render_stick(hwnd: w::HWND, st: &StickState) {
-  let bw = bitmap_width(st.hbm); let bh = bitmap_height(st.hbm);
-  let scale = st.scale;
-  let iw = (bw as f64 * scale) as i32; let ih = (bh as f64 * scale) as i32;
-  let tw = iw + SHADOW_MARGIN*2; let th = ih + SHADOW_MARGIN*2;
+/// 仅当尺寸变化时重建 DIB，缩放之外的调用直接复用缓存。
+unsafe fn ensure_surface(st: &mut StickState, tw: i32, th: i32) -> bool {
+  if st.dib != 0 && st.w == tw && st.h == th && !st.bits.is_null() { return true; }
+  stick_free_cache(st);
   let screen = w::GetDC(0);
-  let mem = w::CreateCompatibleDC(screen);
+  if screen == 0 { return false; }
   let bmi = w::BITMAPINFO {
     bmiHeader: w::BITMAPINFOHEADER {
       biSize: std::mem::size_of::<w::BITMAPINFOHEADER>() as u32,
       biWidth: tw, biHeight: -th, biPlanes: 1, biBitCount: 32, biCompression: 0,
-      biSizeImage: (tw*th*4) as u32, ..Default::default()
-    }, bmiColors: [0;3],
+      biSizeImage: (tw * th * 4) as u32, ..Default::default()
+    }, bmiColors: [0; 3],
   };
   let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
   let dib = w::CreateDIBSection(screen, &bmi, 0, &mut bits, 0, 0);
+  let mem = w::CreateCompatibleDC(screen);
+  w::ReleaseDC(0, screen);
+  if dib == 0 || mem == 0 || bits.is_null() {
+    if dib != 0 { w::DeleteObject(dib); }
+    if mem != 0 { w::DeleteDC(mem); }
+    return false;
+  }
   let old = w::SelectObject(mem, dib);
-  // 阴影
-  std::ptr::write_bytes(bits as *mut u8, 0, (tw*th*4) as usize);
-  let brush = w::CreateSolidBrush(0x00550000);
-  let oldb = w::SelectObject(mem, brush);
-  w::Rectangle(mem, 4, 4, tw - 4, th - 4);
-  w::SelectObject(mem, oldb); w::DeleteObject(brush);
-  // 拉伸位图：用 StretchBlt
-  let src = w::CreateCompatibleDC(screen);
+  st.dib = dib; st.mem = mem; st.old = old; st.bits = bits as *mut u32;
+  st.w = tw; st.h = th;
+  true
+}
+
+unsafe fn render_stick(h: w::HWND, stp: *mut StickState) {
+  if stp.is_null() { return; }
+  let st = &mut *stp;
+  let bw = bitmap_width(st.hbm); let bh = bitmap_height(st.hbm);
+  if bw <= 0 || bh <= 0 { return; }
+  let iw = ((bw as f64 * st.scale) as i32).max(1);
+  let ih = ((bh as f64 * st.scale) as i32).max(1);
+  if !ensure_surface(st, iw, ih) { return; }
+
+  // 清成透明（本帧开始时清一次，紧接 StretchBlt 铺满整块内容区）
+  std::ptr::write_bytes(st.bits as *mut u8, 0, (iw * ih * 4) as usize);
+
+  // 位图内容（缩放后铺满整个窗口）
+  let src = w::CreateCompatibleDC(st.mem);
   let old2 = w::SelectObject(src, st.hbm);
-  w::StretchBlt(mem, SHADOW_MARGIN, SHADOW_MARGIN, iw, ih, src, 0, 0, bw, bh, 0x00CC0020);
-  w::SelectObject(src, old2); w::DeleteDC(src);
-  // 补 alpha（全不透明）
-  let n = (tw*th) as usize;
-  let px = bits as *mut u32;
-  for i in 0..n { let v = *px.add(i); if v != 0 { *px.add(i) = v | 0xFF000000; } }
-  let pt_dst = w::POINT { x: 0, y: 0 };
+  w::StretchBlt(st.mem, 0, 0, iw, ih, src, 0, 0, bw, bh, 0x00CC0020);
+  w::SelectObject(src, old2);
+  w::DeleteDC(src);
+
+  // 内容区不透明（整块就是内容，一次线性扫描）
+  let px = st.bits;
+  let total = (iw * ih) as usize;
+  for i in 0..total { *px.add(i) |= 0xFF00_0000; }
+
   let mut r = w::RECT::default();
-  w::GetWindowRect(hwnd, &mut r);
-  pt_dst.x;
+  w::GetWindowRect(h, &mut r);
   let dst = w::POINT { x: r.left, y: r.top };
-  let sz = (((th as isize) << 32) | (tw as isize & 0xFFFFFFFF)) as isize;
+  let sz = (((ih as isize) << 32) | (iw as isize & 0xFFFF_FFFF)) as isize;
   let psrc = w::POINT { x: 0, y: 0 };
   let blend = w::BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-  w::UpdateLayeredWindow(hwnd, 0, &dst, &sz, mem, &psrc, 0, &blend, w::LWA_ALPHA);
-  w::SetWindowPos(hwnd, w::HWND_TOPMOST, r.left, r.top, tw, th, w::SWP_NOACTIVATE);
-  w::SelectObject(mem, old); w::DeleteObject(dib); w::DeleteDC(mem); w::ReleaseDC(0, screen);
+  w::UpdateLayeredWindow(h, 0, &dst, &sz, st.mem, &psrc, 0, &blend, w::LWA_ALPHA);
+  w::SetWindowPos(h, w::HWND_TOPMOST, r.left, r.top, iw, ih, w::SWP_NOACTIVATE);
 }
 
 unsafe extern "system" fn stick_proc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
-  let stp = w::GetWindowLongW(h, -21) as isize as *mut StickState;
+  let stp = stick_state(h);
   match msg {
-    w::WM_NCHITTEST => 2, // HTCAPTION 整窗拖动
+    w::WM_NCHITTEST => w::HTCAPTION as isize, // 整窗可拖动
     w::WM_RBUTTONUP | w::WM_NCRBUTTONUP | w::WM_NCLBUTTONDBLCLK => { w::DestroyWindow(h); 0 }
     w::WM_MOUSEWHEEL => {
       if !stp.is_null() {
-        let delta = ((lp as u32 >> 16) as i16) as i32;
+        let delta = (((lp as u32) >> 16) as u16 as i16) as i32;
         let st = &mut *stp;
         st.scale = (st.scale + if delta > 0 { 0.1 } else { -0.1 }).clamp(0.2, 4.0);
-        render_stick(h, st);
+        render_stick(h, stp);
       }
       0
     }
@@ -304,13 +356,18 @@ unsafe extern "system" fn stick_proc(h: w::HWND, msg: u32, wp: usize, lp: isize)
       0
     }
     w::WM_DESTROY => {
-      if !stp.is_null() { let b = Box::from_raw(stp); delete_bitmap(b.hbm); }
+      if !stp.is_null() {
+        w::SetWindowLongPtrW(h, -21, 0);
+        let mut b = Box::from_raw(stp);
+        stick_free_cache(&mut b);
+        delete_bitmap(b.hbm);
+      }
+      if let Ok(mut v) = STICKS.lock() { v.retain(|&x| x != h as usize); }
       0
     }
     _ => w::DefWindowProcW(h, msg, wp, lp),
   }
 }
-
 struct PipState { thumb: isize, src: w::HWND, scale: f64 }
 fn create_pip(rc: w::RECT) {
   unsafe {
@@ -373,8 +430,7 @@ pub fn stick_from_clipboard() {
       let mem = w::CreateCompatibleDC(screen);
       let copy = w::CreateCompatibleBitmap(screen, wd, ht);
       let old = w::SelectObject(mem, copy);
-      w::BitBlt(mem, 0, 0, wd, ht, w::CreateCompatibleDC(screen), 0, 0, 0x00CC0020);
-      // 简化：直接克隆
+      // 直接克隆（原来这里多建了一个 CreateCompatibleDC 且未释放，已删除）
       let src_mem = w::CreateCompatibleDC(screen);
       let sold = w::SelectObject(src_mem, src_bmp);
       w::BitBlt(mem, 0, 0, wd, ht, src_mem, 0, 0, 0x00CC0020);

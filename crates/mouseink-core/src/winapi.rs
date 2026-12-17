@@ -275,6 +275,7 @@ pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SPI_GETWORKAREA: u32 = 0x0030;
 pub const WH_KEYBOARD_LL: i32 = 13;
 pub const WM_TIMER: u32 = 0x0113;
+pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_NCHITTEST: u32 = 0x0084;
 pub const WM_NCRBUTTONUP: u32 = 0x00A5;
 pub const WM_NCLBUTTONDBLCLK: u32 = 0x00A3;
