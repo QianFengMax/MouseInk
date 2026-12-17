@@ -855,13 +855,17 @@ pub fn sync_brightness(current: i32) {
 
 pub fn adjust_brightness(dir: &str) {
   // 逻辑：up = +5，down = -5，其它（DEFAULT）= 100，clamp [0,100]
+  // 关键：目标值立刻写回缓存（乐观更新），否则连续快速滚动时每次都基于旧值算出同一个目标，
+  // 表现为"滚很多下亮度只变一格"。
   let target = {
-    let st = STATE.lock().unwrap();
-    match dir.to_ascii_lowercase().as_str() {
+    let mut st = STATE.lock().unwrap();
+    let v = match dir.to_ascii_lowercase().as_str() {
       "up" => (st.brightness + 5).clamp(0, 100),
       "down" => (st.brightness - 5).clamp(0, 100),
       _ => 100,
-    }
+    };
+    st.brightness = v;
+    v
   };
   let cb = BRIGHT_CB.load(Ordering::SeqCst);
   if cb == 0 {
@@ -870,7 +874,6 @@ pub fn adjust_brightness(dir: &str) {
   }
   let f: extern "C" fn(i32) = unsafe { std::mem::transmute(cb) };
   f(target);
-  log_start(&format!("brightness: request {} -> {}", dir, target));
 }
 
 /// 停止时把亮度恢复到 100（仅在曾改动过时）

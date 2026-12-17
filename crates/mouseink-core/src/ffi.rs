@@ -112,7 +112,7 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
 #[no_mangle] pub extern "C" fn mi_set_brightness_callback(cb: Option<extern "C" fn(i32)>) {
   crate::engine::set_brightness_callback(cb.map(|f| f as usize).unwrap_or(0));
 }
-/// 宿主回传当前屏幕亮度，供核心同步 cached 值。
+/// 宿主回传当前屏幕亮度（启动时同步一次即可；运行中由核心乐观更新，无需逐次回报）。
 #[no_mangle] pub extern "C" fn mi_brightness_report(current: i32) {
   crate::engine::sync_brightness(current);
 }
