@@ -195,6 +195,9 @@ pub const MOD_SHIFT: u32 = 0x0004;
 pub const MOD_WIN: u32 = 0x0008;
 pub const MOD_NOREPEAT: u32 = 0x4000;
 pub const WM_APP: u32 = 0x8000;
+pub const WM_SETTINGCHANGE: u32 = 0x001A;
+pub const WM_THEMECHANGED: u32 = 0x031A;
+pub const WM_SYSCOLORCHANGE: u32 = 0x0015;
 pub const WM_MBUTTONDOWN_NC: u32 = 0x00A7;
 pub const WM_MOUSEMOVE_NC: u32 = 0x00A0;
 pub const GA_ROOTOWNER: u32 = 3;
@@ -402,6 +405,8 @@ extern "system" {
   pub fn GetCurrentThreadId() -> u32;
   pub fn GetModuleHandleW(lpModuleName: *const u16) -> HMODULE;
   pub fn GetModuleHandleExW(dwFlags: u32, lpModuleName: *const u16, phModule: *mut HMODULE) -> i32;
+  pub fn LoadLibraryW(lpLibFileName: *const u16) -> HMODULE;
+  pub fn GetProcAddress(hModule: HMODULE, lpProcName: *const u8) -> isize;
   pub fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> isize;
   pub fn GlobalLock(hMem: isize) -> *mut c_void;
   pub fn GlobalUnlock(hMem: isize) -> i32;

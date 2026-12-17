@@ -160,6 +160,8 @@ pub fn start() -> Result<(), ()> {
 
   crate::osd::init();
   log("start: osd init done");
+  crate::darkmode::init();
+  log("start: darkmode init done");
   crate::tray::update_icon();
   log("start: tray done");
 
@@ -269,7 +271,12 @@ fn log_start(msg: &str) {
 pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
   match msg {
     WM_EXEC_DEFERRED => { execute_deferred(); 0 }
-    WM_RENDER_TRACE => { crate::osd::render_trace(); 0 }
+    WM_RENDER_TRACE => {
+      // 原版行为：先复位 flags 再渲染，否则只画第一帧
+      STATE.lock().unwrap().trace_render_pending = false;
+      crate::osd::render_trace();
+      0
+    }
     WM_UPDATE_CAPSLOCK | WM_CHECK_IME_STATUS => { crate::osd::update_ime_and_caps(false); 0 }
     WM_SHOW_CLIPMENU => { crate::clipmenu::show(); 0 }
     WM_SHOW_ADD_GESTURE => { crate::addgesture::show_last(); 0 }
@@ -316,6 +323,11 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
         }
       }
       0
+    }
+    w::WM_SETTINGCHANGE | w::WM_THEMECHANGED | w::WM_SYSCOLORCHANGE => {
+      crate::darkmode::refresh();
+      let orig = ORIG_WNDPROC.load(Ordering::SeqCst);
+      if orig != 0 { w::CallWindowProcW(orig, h, msg, wp, lp) } else { w::DefWindowProcW(h, msg, wp, lp) }
     }
     w::WM_DESTROY => { w::PostQuitMessage(0); 0 }
     _ => {

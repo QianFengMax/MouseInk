@@ -206,6 +206,10 @@ pub fn render_trace() {
   }
   push_surface(hwnd, &s, virtual_screen().0, virtual_screen().1);
   free_surface(s);
+  // 关键：WS_EX_LAYERED 窗口创建后一直隐藏，UpdateLayeredWindow 只更新像素但不显示
+  unsafe {
+    if w::IsWindowVisible(hwnd) == 0 { w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE); }
+  }
 }
 
 fn draw_arrow(hdc: w::HDC, ax: i32, ay: i32, bx: i32, by: i32, width: i32, color: u32) {
