@@ -24,7 +24,6 @@ public sealed class GestureListPage : Page
             MinColumnSpacing = 10,
             MinRowSpacing = 10,
             ItemsStretch = UniformGridLayoutItemsStretch.Fill,
-            Orientation = ScrollOrientation.Vertical,
         };
         _repeater.Layout = layout;
 
