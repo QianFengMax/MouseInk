@@ -34,7 +34,7 @@
   </ItemGroup>
   <!-- Rust 核心 DLL：CI 先构建 Rust 再复制到项目根目录 -->
   <ItemGroup>
-    <None Include="..\..\..\Dist\mouseink_core.dll" Link="mouseink_core.dll" CopyToOutputDirectory="PreserveNewest"
-          Condition="Exists('..\..\..\Dist\mouseink_core.dll')" />
+    <None Include="..\..\Dist\mouseink_core.dll" Link="mouseink_core.dll" CopyToOutputDirectory="PreserveNewest"
+          Condition="Exists('..\..\Dist\mouseink_core.dll')" />
   </ItemGroup>
 </Project>
