@@ -21,8 +21,6 @@
 | Alt 拖窗 | AltDrag | Alt+左键拖动移动窗口 |
 | Alt 音量 | WheelAltControl | Alt+滚轮调音量 |
 | 快速复制粘贴 | AutoClip / FastPaste | 选中自动复制 / 左键按右键粘贴 |
-| 滚轮穿透 | WheelThrough | — |
-| 自然滚动 | WheelNatural | 反转滚轮方向 |
 | 大写锁定提示 | CapsLockLed | 右上角显示状态 |
 | 自动解锁大写 | CapsUnlock | 30 秒后关闭 CapsLock |
 | 排除列表 | Excludes | 指定 exe 不启用功能（忽略大小写） |

@@ -63,10 +63,8 @@
 ### HotCorner（!paused && hot_corner_open && WM_MOUSEMOVE）
 - c=detect_screen_corner；c!=active_corner → 更新；对应 hc.valid && !actions.empty() → 队列 → 前台
 
-### WheelThrough / WheelNatural（!paused && WM_MOUSEWHEEL && !rbutton_down）
-- delta=HIWORD；wheel_natural → delta=-delta
-- wheel_through：hUnder=WindowFromPoint(pt)；hUnder && !=前台 → 组 MK_CONTROL/MK_SHIFT → PostMessage(hUnder, WM_MOUSEWHEEL, MAKEWPARAM(keys,delta), MAKELPARAM(pt))，return 1
-- 否则若 wheel_natural → 同样 PostMessage，return 1
+### 滚轮（已移除）
+原 WheelThrough / WheelNatural 功能已按需求从本复刻版中删除（配置项、界面开关、钩子处理均已移除）。
 
 末尾 CallNextHookEx。轨迹绘制不在钩子内，由 WM_RENDER_TRACE → osd.render_gesture_trace。
 

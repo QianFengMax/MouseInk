@@ -37,8 +37,6 @@ public sealed class QuickSwitchPage : Page
         var g3 = UiKit.Stack();
         g3.Children.Add(NewRootSwitch("capslockled", "CapsLockLed", "capslockled_label", false));
         g3.Children.Add(NewRootSwitch("capsunlock", "CapsUnlock", "capsunlock_label", false));
-        g3.Children.Add(NewRootSwitch("wheelthrough", "WheelThrough", "wheelthrough_label", false));
-        g3.Children.Add(NewRootSwitch("wheelnatural", "WheelNatural", "wheelnatural_label", false));
         root.Children.Add(UiKit.Card(g3));
 
         var g4 = UiKit.Stack();

@@ -489,14 +489,13 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
     let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
     (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 10) as i32, gi("Timeout", 1000) as u64)
   }).unwrap_or((true, true, 5, 1000));
-  let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open, wheel_through, wheel_natural)
+  let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open)
     = with_config(|c| (
       c.get_bool("FastPaste", true), c.get_bool("AltDrag", true), c.get_bool("WheelAltControl", true),
       c.get_bool("AutoClip", false), c.get_bool("QuickJump", false),
       c.raw.get("WheelEdge").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(true),
-      c.raw.get("HotCorner").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false),
-      c.get_bool("WheelThrough", false), c.get_bool("WheelNatural", false)))
-    .unwrap_or((true, true, true, false, false, true, false, false, false));
+      c.raw.get("HotCorner").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false)))
+    .unwrap_or((true, true, true, false, false, true, false));
 
   let alt_raw = w::GetAsyncKeyState(w::VK_MENU as i32);
   let alt_held = (alt_raw & 0x8000u16 as i16) != 0;
@@ -740,38 +739,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
     } else { STATE.lock().unwrap().active_corner = -1; }
   }
 
-  if msg == w::WM_MOUSEWHEEL && !STATE.lock().unwrap().rbutton_down {
-    let mut delta = ((m.mouseData >> 16) as i16) as i32;
-    if wheel_natural { delta = -delta; }
-    if wheel_through {
-      let under = w::WindowFromPoint(pt);
-      let fg = w::GetForegroundWindow();
-      if under != 0 && under != fg {
-        let keys = key_mods_state();
-        let wp_new = ((keys as isize) << 16) | (delta as isize & 0xFFFF);
-        let lp_new = ((pt.y as isize) << 16) | (pt.x as isize & 0xFFFF);
-        w::PostMessageW(under, w::WM_MOUSEWHEEL, wp_new as usize, lp_new);
-        return 1;
-      }
-    } else if wheel_natural {
-      let keys = key_mods_state();
-      let wp_new = ((keys as isize) << 16) | (delta as isize & 0xFFFF);
-      let lp_new = ((pt.y as isize) << 16) | (pt.x as isize & 0xFFFF);
-      w::PostMessageW(w::GetForegroundWindow(), w::WM_MOUSEWHEEL, wp_new as usize, lp_new);
-      return 1;
-    }
-  }
-
   w::CallNextHookEx(hook, code, wp, lp)
-}
-
-fn key_mods_state() -> u32 {
-  let mut m = 0u32;
-  unsafe {
-    if (w::GetAsyncKeyState(w::VK_CONTROL as i32) & 0x8000u16 as i16) != 0 { m |= 0x0008; }
-    if (w::GetAsyncKeyState(w::VK_SHIFT as i32) & 0x8000u16 as i16) != 0 { m |= 0x0004; }
-  }
-  m
 }
 
 unsafe extern "system" fn kbd_proc(code: i32, wp: usize, lp: isize) -> isize {
