@@ -84,6 +84,18 @@ pub fn main_hwnd() -> w::HWND { MAIN_HWND.load(Ordering::SeqCst) }
 pub fn is_paused() -> bool { PAUSED.load(Ordering::SeqCst) }
 pub fn pause(v: bool) { set_paused(v); }
 pub fn set_paused(v: bool) { PAUSED.store(v, Ordering::SeqCst); }
+/// 判断动作列表的首个动作是否为 internal pause（暂停键本身，暂停态下也要能响应以恢复）。
+fn first_action_is_pause(a: &Value) -> bool {
+  let first = match a.as_array() {
+    Some(list) => list.first().cloned(),
+    None => Some(a.clone()),
+  };
+  let Some(cmd) = first else { return false; };
+  let arr = match cmd.as_array() { Some(x) => x, None => return false };
+  let ty = arr.first().and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+  let op = arr.get(1).and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+  ty == "internal" && op == "pause"
+}
 pub fn tempstr() -> String { STATE.lock().unwrap().tempstr.clone() }
 pub fn set_tempstr(s: String) { STATE.lock().unwrap().tempstr = s; }
 pub fn hidden_tray_hide(h: w::HWND) { STATE.lock().unwrap().hidden_tray.push(h); }
@@ -345,13 +357,19 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
     }
     w::WM_HOTKEY => {
       let idx = wp as i32 - HOTKEY_BASE;
-      if !is_paused() && idx >= 0 {
+      if idx >= 0 {
         if let Some(list) = with_config(|c| c.raw.get("Hotkeys").and_then(Value::as_array).cloned()).flatten() {
           if let Some(item) = list.get(idx as usize) {
             if item.get("Valid").and_then(Value::as_bool).unwrap_or(true) {
               if let Some(a) = item.get("Actions").cloned() {
-                let fg = w::GetForegroundWindow();
-                execute_json(a, fg);
+                if !is_paused() {
+                  let fg = w::GetForegroundWindow();
+                  execute_json(a, fg);
+                } else if first_action_is_pause(&a) {
+                  // 暂停时其它热键一律不响应，但「internal pause」这个暂停键本身必须能把引擎恢复（原版行为）
+                  set_paused(false);
+                  crate::tray::update_icon();
+                }
               }
             }
           }

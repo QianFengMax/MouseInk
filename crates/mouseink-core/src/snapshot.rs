@@ -46,7 +46,12 @@ pub fn screenshot_action(cfg: &Config, kind: &str, mode: &str, flags: &str, targ
     "stick" | "reference" => create_stick(hbm, rc.left, rc.top),
     "tofile" => save_bitmap_dialog(hbm),
     "ocr" => { crate::engine::log_diag(&format!("snapshot: ocr rect={},{} {}x{}", rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top)); crate::ocr::from_bitmap(hbm); }
-    _ => { to_clipboard(hbm); delete_bitmap(hbm); crate::osd::show_banner("MouseInc", "Screenshot copied to clipboard", 2000); }
+    // SetClipboardData 成功后位图所有权归系统，不能再 DeleteObject（否则剪贴板里是悬空位图，
+    // 跨进程粘贴取不到图）。to_clipboard 返回是否成功；仅失败（系统未接管）时才释放 hbm 防泄漏。
+    _ => {
+      if !to_clipboard(hbm) { delete_bitmap(hbm); crate::engine::log_diag("snapshot: to_clipboard failed"); }
+      else { crate::osd::show_banner("MouseInc", "Screenshot copied to clipboard", 2000); }
+    }
   }
   let _ = cfg;
 }
@@ -74,13 +79,24 @@ fn capture(rc: w::RECT, draw_cursor: bool) -> Option<w::HBITMAP> {
   }
 }
 
-fn to_clipboard(hbm: w::HBITMAP) {
+/// 把位图放入剪贴板；成功返回 true（此后位图所有权归系统，调用方不得再释放）。
+/// 剪贴板可能被其它进程/本进程其它线程瞬时占用（OpenClipboard 成功但 SetClipboardData 报 1418），
+/// 用「整套 Open→Empty→Set」重试几次以避开竞争；全部失败返回 false（所有权仍在调用方）。
+fn to_clipboard(hbm: w::HBITMAP) -> bool {
   const CF_BITMAP: u32 = 2;
   unsafe {
-    if w::OpenClipboard(0) == 0 { return; }
-    w::EmptyClipboard();
-    w::SetClipboardData(CF_BITMAP, hbm as isize);
-    w::CloseClipboard();
+    for _ in 0..10 {
+      if w::OpenClipboard(0) == 0 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        continue;
+      }
+      w::EmptyClipboard();
+      let set = w::SetClipboardData(CF_BITMAP, hbm as isize);
+      w::CloseClipboard();
+      if set != 0 { return true; }
+      std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
   }
 }
 
@@ -402,12 +418,14 @@ fn create_pip(rc: w::RECT) {
     };
     w::DwmUpdateThumbnailProperties(thumb, &props);
     let st = Box::into_raw(Box::new(PipState { thumb, src, scale: 1.0 }));
-    w::SetWindowLongW(hwnd, -21, st as isize as i32);
+    // 必须用 64 位的 SetWindowLongPtrW 存指针：SetWindowLongW 会把 64 位指针截断成 32 位，
+    // WM_DESTROY 时 Box::from_raw 解引用被截断的野指针 → 崩溃（贴图窗口已修过同类问题）。
+    w::SetWindowLongPtrW(hwnd, w::GWLP_USERDATA, st as isize);
   }
 }
 
 unsafe extern "system" fn pip_proc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
-  let stp = w::GetWindowLongW(h, -21) as isize as *mut PipState;
+  let stp = w::GetWindowLongPtrW(h, w::GWLP_USERDATA) as *mut PipState;
   match msg {
     w::WM_NCHITTEST => 2,
     w::WM_RBUTTONUP | w::WM_NCRBUTTONUP | w::WM_NCLBUTTONDBLCLK => { w::DestroyWindow(h); 0 }

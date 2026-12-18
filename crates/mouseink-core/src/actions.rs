@@ -519,8 +519,9 @@ fn reg_set(path: &str, name: &str, data: &str) {
     if data.is_empty() {
       w::RegDeleteValueW(hkey, name_w.as_ptr());
     } else {
+      // w::wide 已附带结尾 NUL，字节数直接用 len*2（多写会带出堆垃圾字节）
       let d = w::wide(data);
-      w::RegSetValueExW(hkey, name_w.as_ptr(), 0, w::REG_SZ, d.as_ptr() as *const u8, ((d.len()+1)*2) as u32);
+      w::RegSetValueExW(hkey, name_w.as_ptr(), 0, w::REG_SZ, d.as_ptr() as *const u8, (d.len() * 2) as u32);
     }
     w::RegCloseKey(hkey);
   }
