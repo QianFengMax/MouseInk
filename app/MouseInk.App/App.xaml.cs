@@ -74,18 +74,34 @@ public partial class App : Application
         // 托盘图标与菜单由 Rust 核心统一负责（owner-draw 暗色菜单）；C# 不再注册第二个图标，
         // 否则会出现两个图标、且双击可能命中错的那个导致打不开设置。
         Trace("tray skipped (Rust core owns tray)");
-        try { MainWindow = new MainWindow(); Trace("mainwindow created"); } catch (Exception ex) { Trace("mainwindow FAILED: " + ex); }
+        try { EnsureMainWindow(); Trace("mainwindow created"); } catch (Exception ex) { Trace("mainwindow FAILED: " + ex); }
         try {
             if (!Config.GetBool("ShowTrayIcon", true)) { MainWindow!.Activate(); Trace("activated"); }
             Trace("OnLaunched done");
         } catch (Exception ex) { Trace("activate FAILED: " + ex); }
     }
 
+    /// <summary>按需创建主窗口；关闭主窗口是"真销毁"（省内存），所以每次打开都要重建。</summary>
+    public static MainWindow EnsureMainWindow()
+    {
+        if (MainWindow is MainWindow mw) return mw;
+        var w = new MainWindow();
+        MainWindow = w;
+        return w;
+    }
+
+    /// <summary>打开设置（托盘双击/菜单调用）。窗口已被销毁时会重新创建。</summary>
     public static void OpenSettings()
     {
-        if (MainWindow is null) return;
-        MainWindow.Activate();
-        (MainWindow as MainWindow)?.BringToFront();
+        var w = EnsureMainWindow();
+        w.Activate();
+        w.BringToFront();
+    }
+
+    /// <summary>主窗口关闭回调：清空引用，允许下次重建。</summary>
+    public static void OnMainWindowClosed()
+    {
+        MainWindow = null;
     }
 
     public static void ShowNotice(string title, string message) => Tray?.ShowNotice(title, message);

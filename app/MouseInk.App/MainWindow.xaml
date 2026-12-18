@@ -9,7 +9,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <NavigationView x:Name="Nav" Grid.RowSpan="2" Padding="0,40,0,0"
+        <NavigationView x:Name="Nav" Grid.RowSpan="2" Padding="0,48,0,0"
                         Background="Transparent"
                         IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False"
@@ -81,7 +81,7 @@
         </NavigationView>
         <!-- 自定义标题栏：叠在导航栏顶部作为拖拽区，背景透明透出 Mica。
              左侧留出 NavigationView 汉堡按钮的宽度，避免遮挡。 -->
-        <Grid x:Name="AppTitleBar" Grid.Row="0" Grid.RowSpan="2" Height="40"
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Grid.RowSpan="2" Height="48"
               VerticalAlignment="Top" Background="Transparent"
               Margin="0,0,140,0">
             <Grid.ColumnDefinitions>

@@ -46,7 +46,30 @@ public sealed partial class MainWindow : Window
             op.IsMinimizable = true;
         }
 
+        // 关闭主窗口 = 退到托盘（程序继续在后台），并真正销毁窗口以节省内存；
+        // 下次从托盘打开设置时由 App.EnsureMainWindow() 重新创建。
+        AppWindow.Closing += OnAppWindowClosing;
+        Closed += (_, _) => App.OnMainWindowClosed();
+
         ApplyLanguage();
+    }
+
+    private bool _closingToTray;
+
+    /// <summary>
+    /// 用户点关闭按钮时：取消这次关闭，改为销毁窗口退到托盘。
+    /// 二次进入（_closingToTray=true）时放行，让窗口真正销毁。
+    /// </summary>
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_closingToTray) return; // 真正关闭，放行
+        args.Cancel = true;
+        _closingToTray = true;
+        // 排到消息循环里真正关闭（避免在 Closing 回调内重入）
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try { Close(); } catch { }
+        });
     }
 
     /// <summary>
