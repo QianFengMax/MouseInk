@@ -46,30 +46,33 @@ public sealed partial class MainWindow : Window
             op.IsMinimizable = true;
         }
 
-        // 关闭主窗口 = 退到托盘（程序继续在后台），并真正销毁窗口以节省内存；
-        // 下次从托盘打开设置时由 App.EnsureMainWindow() 重新创建。
+        // 关闭主窗口 = 退到托盘（隐藏而非销毁）。
+        // 隐藏是托盘应用的行业标准做法：窗口隐藏后 DWM 会回收其离屏资源，内存占用很小，
+        // 且下次打开秒开并保留上次的位置/状态；而"销毁窗口"会让 WinUI 的 UI 线程退出、
+        // 连带把整个进程（含 Rust 钩子和托盘）一起结束，反而破坏常驻。
         AppWindow.Closing += OnAppWindowClosing;
-        Closed += (_, _) => App.OnMainWindowClosed();
 
         ApplyLanguage();
     }
 
-    private bool _closingToTray;
+    private bool _allowClose;
 
     /// <summary>
-    /// 用户点关闭按钮时：取消这次关闭，改为销毁窗口退到托盘。
-    /// 二次进入（_closingToTray=true）时放行，让窗口真正销毁。
+    /// 用户点关闭按钮时：取消这次关闭，改为隐藏到托盘。
+    /// 只有程序真正退出（托盘"退出"）时才置 _allowClose=true 放行。
     /// </summary>
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closingToTray) return; // 真正关闭，放行
+        if (_allowClose) return;
         args.Cancel = true;
-        _closingToTray = true;
-        // 排到消息循环里真正关闭（避免在 Closing 回调内重入）
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            try { Close(); } catch { }
-        });
+        try { AppWindow.Hide(); } catch { }
+    }
+
+    /// <summary>真正关闭窗口（供程序退出时使用）。</summary>
+    public void ForceClose()
+    {
+        _allowClose = true;
+        Close();
     }
 
     /// <summary>

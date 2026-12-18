@@ -81,7 +81,7 @@ public partial class App : Application
         } catch (Exception ex) { Trace("activate FAILED: " + ex); }
     }
 
-    /// <summary>按需创建主窗口；关闭主窗口是"真销毁"（省内存），所以每次打开都要重建。</summary>
+    /// <summary>确保主窗口存在（首次启动时创建；之后一直复用，关闭只是隐藏）。</summary>
     public static MainWindow EnsureMainWindow()
     {
         if (MainWindow is MainWindow mw) return mw;
@@ -90,18 +90,13 @@ public partial class App : Application
         return w;
     }
 
-    /// <summary>打开设置（托盘双击/菜单调用）。窗口已被销毁时会重新创建。</summary>
+    /// <summary>打开设置（托盘双击/菜单调用）。窗口被隐藏时重新显示。</summary>
     public static void OpenSettings()
     {
         var w = EnsureMainWindow();
+        try { w.AppWindow.Show(); } catch { }
         w.Activate();
         w.BringToFront();
-    }
-
-    /// <summary>主窗口关闭回调：清空引用，允许下次重建。</summary>
-    public static void OnMainWindowClosed()
-    {
-        MainWindow = null;
     }
 
     public static void ShowNotice(string title, string message) => Tray?.ShowNotice(title, message);

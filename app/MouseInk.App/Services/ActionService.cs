@@ -41,7 +41,11 @@ public sealed class ActionService
                 switch (cmd.ToLowerInvariant())
                 {
                     case "settings": App.OpenSettings(); break;
-                    case "exit": Environment.Exit(0); break;
+                    case "exit":
+                        // 先卸载鼠标/键盘钩子、移除托盘图标，再退出进程，避免残留钩子
+                        try { CoreApi.mi_stop(); } catch { }
+                        Environment.Exit(0);
+                        break;
                     case "pause": {
                         var val = arr.Count > 1 && bool.TryParse(arr[1].GetString(), out var b) ? b : true;
                         CoreApi.mi_pause(val ? 1 : 0); break;

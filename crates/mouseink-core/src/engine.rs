@@ -322,7 +322,9 @@ pub unsafe fn main_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize 
       match wp & 0xFFFF {
         ID_TRAY_PAUSE => { set_paused(!is_paused()); crate::tray::update_icon(); }
         ID_TRAY_RELOAD => { reload_config(); }
-        ID_TRAY_EXIT => { w::PostQuitMessage(0); }
+        // 托盘"退出"：通知 C# 宿主统一退出进程（只 PostQuitMessage 只会停掉本消息循环，
+        // WinUI 的 UI 线程仍在，进程不会真正结束）。
+        ID_TRAY_EXIT => { crate::notify::exit_app(); }
         ID_TRAY_SETTINGS => { crate::notify::open_settings(); }
         ID_TRAY_AUTORUN => { crate::miscextra::toggle_autorun(); crate::tray::update_icon(); }
         ID_TRAY_MANUAL => { crate::actions::open_url("https://docs.shuax.com/MouseInc/"); }
