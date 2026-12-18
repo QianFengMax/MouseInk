@@ -86,7 +86,7 @@ public sealed partial class MainWindow : Window
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             const int WM_SETICON = 0x0080, ICON_SMALL = 0, ICON_BIG = 1;
-            const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x0010, LR_DEFAULTSIZE = 0x0040;
+            const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x0010;
 
             IntPtr hIcon = IntPtr.Zero;
 

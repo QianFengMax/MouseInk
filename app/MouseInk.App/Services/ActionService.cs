@@ -11,6 +11,17 @@ public sealed class ActionService
 {
     public void Initialize()
     {
+        // 诊断日志：宿主侧异常写到 exe 同目录 host.log（与 Rust 的 core.log 并列，方便排查）
+        CoreApi.LogDiag = msg =>
+        {
+            try
+            {
+                System.IO.File.AppendAllText(
+                    System.IO.Path.Combine(AppContext.BaseDirectory, "host.log"),
+                    DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg + "\r\n");
+            }
+            catch { }
+        };
         CoreApi.SetCallbacks(
             started: null,
             recognized: (sign, name) => { },
