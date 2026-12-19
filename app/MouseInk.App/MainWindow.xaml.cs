@@ -46,6 +46,12 @@ public sealed partial class MainWindow : Window
             op.IsMinimizable = true;
         }
 
+        // 最小窗口尺寸限制：拦截 WM_GETMINMAXINFO，避免窗口缩得过小导致标题栏/内容重叠
+        NativeMethods.EnforceMinSize(hwnd, (uint)dpi);
+        // 侧栏始终展开（PaneDisplayMode=Left 已固定展开，这里在尺寸/状态变化时再兜底一次）
+        EnsurePaneOpen();
+        AppWindow.Changed += (_, _) => EnsurePaneOpen();
+
         // 关闭主窗口 = 退到托盘（隐藏而非销毁）。
         // 隐藏是托盘应用的行业标准做法：窗口隐藏后 DWM 会回收其离屏资源，内存占用很小，
         // 且下次打开秒开并保留上次的位置/状态；而"销毁窗口"会让 WinUI 的 UI 线程退出、
@@ -183,7 +189,13 @@ public sealed partial class MainWindow : Window
         NativeMethods.SetForegroundWindow(hwnd);
     }
 
-    private void Nav_Loaded(object sender, RoutedEventArgs e) => Nav.SelectedItem = ItemQuickSwitch;
+    /// <summary>确保侧栏处于展开状态（正常/最大化都显示文字标签）。</summary>
+    private void EnsurePaneOpen()
+    {
+        if (!Nav.IsPaneOpen) Nav.IsPaneOpen = true;
+    }
+
+    private void Nav_Loaded(object sender, RoutedEventArgs e) { Nav.SelectedItem = ItemQuickSwitch; EnsurePaneOpen(); }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -241,4 +253,57 @@ internal static class NativeMethods
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     internal static extern IntPtr LoadIconW(IntPtr hInst, int name);
+
+    // 最小窗口尺寸：子类化窗口过程拦截 WM_GETMINMAXINFO
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    internal static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
+    internal static extern IntPtr CallWindowProcW(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    internal delegate IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct POINT { public int X, Y; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    private const int GWLP_WNDPROC = -4;
+    private const uint WM_GETMINMAXINFO = 0x0024;
+    // 最小逻辑尺寸（DIP），按当前 DPI 换算成物理像素
+    private const double MinWidthDip = 760;
+    private const double MinHeightDip = 520;
+    private static IntPtr _origWndProc = IntPtr.Zero;
+    private static SubclassProc? _minSizeProc;
+    private static uint _minSizeDpi = 96;
+
+    /// <summary>设置窗口最小尺寸：子类化窗口过程，限制拖拽缩放的最小宽高，防止布局挤压重叠。</summary>
+    internal static void EnforceMinSize(IntPtr hwnd, uint dpi)
+    {
+        _minSizeDpi = dpi > 0 ? dpi : 96;
+        _minSizeProc = MinSizeWndProc;
+        _origWndProc = SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+            System.Runtime.InteropServices.Marshal.GetFunctionPointerForDelegate(_minSizeProc));
+    }
+
+    private static IntPtr MinSizeWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == WM_GETMINMAXINFO && lParam != IntPtr.Zero)
+        {
+            var mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<MINMAXINFO>(lParam);
+            double scale = _minSizeDpi / 96.0;
+            mmi.ptMinTrackSize.X = (int)(MinWidthDip * scale);
+            mmi.ptMinTrackSize.Y = (int)(MinHeightDip * scale);
+            System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, lParam, false);
+        }
+        return CallWindowProcW(_origWndProc, hWnd, msg, wParam, lParam);
+    }
 }
