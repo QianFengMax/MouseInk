@@ -7,6 +7,7 @@ using MouseInk.App.Localization;
 using MouseInk.App.Native;
 using MouseInk.App.Views;
 using System;
+using System.Collections.Generic;
 
 namespace MouseInk.App;
 
@@ -181,6 +182,7 @@ public sealed partial class MainWindow : Window
         ItemKeycast.Content = Strings.T("keycast_page");
         ItemI18n.Content = Strings.T("i18n");
         ItemVersion.Content = Strings.T("version");
+        SearchBox.PlaceholderText = Strings.T("search_placeholder");
     }
 
     public void BringToFront()
@@ -193,6 +195,123 @@ public sealed partial class MainWindow : Window
     private void EnsurePaneOpen()
     {
         if (!Nav.IsPaneOpen) Nav.IsPaneOpen = true;
+    }
+
+    // ---------- 设置搜索 ----------
+    private List<SearchCatalog.Entry>? _searchEntries;
+    private string _pendingKeyword = "";
+
+    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
+    {
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput)
+        {
+            sender.ItemsSource = null;
+            return;
+        }
+        var q = sender.Text.Trim();
+        if (q.Length == 0)
+        {
+            sender.ItemsSource = null;
+            return;
+        }
+        _searchEntries ??= SearchCatalog.Build();
+        var lower = q.ToLowerInvariant();
+        var results = new List<SearchCatalog.Entry>();
+        foreach (var e in _searchEntries)
+        {
+            if (e.Haystack.Contains(lower)) results.Add(e);
+            if (results.Count >= 12) break;
+        }
+        sender.ItemsSource = results;
+    }
+
+    private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var chosen = args.ChosenSuggestion as SearchCatalog.Entry;
+        if (chosen == null)
+        {
+            // 直接回车：取第一条匹配项
+            if (sender.Text.Trim().Length > 0 && sender.ItemsSource is IEnumerable<SearchCatalog.Entry> list)
+            {
+                foreach (var e in list) { chosen = e; break; }
+            }
+        }
+        if (chosen != null) NavigateToSearchResult(chosen);
+    }
+
+    private void SearchBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+    {
+        if (args.SelectedItem is SearchCatalog.Entry e)
+        {
+            // 预览时把完整路径显示到输入框
+            sender.Text = e.Path;
+        }
+    }
+
+    /// <summary>跳转到搜索目标页，并（若有关键字）把该设置项滚动到可视区并高亮。</summary>
+    private void NavigateToSearchResult(SearchCatalog.Entry entry)
+    {
+        _pendingKeyword = entry.Keyword ?? "";
+        NavigateToTag(entry.Tag);
+        // 清空搜索框，恢复干净界面
+        SearchBox.Text = "";
+        SearchBox.ItemsSource = null;
+    }
+
+    /// <summary>按 Tag 选中对应导航项，触发页面切换。</summary>
+    private void NavigateToTag(string tag)
+    {
+        // 展开父级分组，确保子项可见可选中
+        var item = FindNavItem(tag);
+        if (item == null) return;
+        ExpandAncestors(item);
+        Nav.SelectedItem = item;
+    }
+
+    private NavigationViewItem? FindNavItem(string tag)
+    {
+        foreach (var obj in Nav.MenuItems)
+            if (FindIn(obj, tag) is NavigationViewItem found) return found;
+        return null;
+    }
+
+    private static NavigationViewItem? FindIn(object node, string tag)
+    {
+        if (node is NavigationViewItem ni)
+        {
+            if ((ni.Tag?.ToString() ?? "") == tag) return ni;
+            foreach (var child in ni.MenuItems)
+                if (FindIn(child, tag) is NavigationViewItem f) return f;
+        }
+        return null;
+    }
+
+    /// <summary>展开包含目标项的父分组（NavigationViewItem 的 MenuItems 是只读枚举，反查父级）。</summary>
+    private void ExpandAncestors(NavigationViewItem target)
+    {
+        foreach (var obj in Nav.MenuItems)
+        {
+            if (obj is NavigationViewItem parent)
+            {
+                foreach (var child in parent.MenuItems)
+                {
+                    if (ReferenceEquals(child, target))
+                    {
+                        parent.IsExpanded = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 页内定位高亮 ----------
+    /// <summary>页面切换完成后，取走待定位关键字（由页面在 Loaded 时消费）。</summary>
+    internal string TakePendingKeyword()
+    {
+        var k = _pendingKeyword;
+        _pendingKeyword = "";
+        return k;
     }
 
     private void Nav_Loaded(object sender, RoutedEventArgs e) { Nav.SelectedItem = ItemQuickSwitch; EnsurePaneOpen(); }
@@ -228,6 +347,52 @@ public sealed partial class MainWindow : Window
             System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "startup.log"),
                 DateTime.Now.ToString("HH:mm:ss.fff") + " nav '" + tag + "' FAILED: " + ex + "\r\n");
         }
+
+        // 搜索跳转：页面构建后按关键字滚动定位并高亮目标设置项
+        var kw = TakePendingKeyword();
+        if (!string.IsNullOrEmpty(kw))
+            DispatcherQueue.TryEnqueue(() => HighlightKeyword(kw));
+    }
+
+    /// <summary>在当前内容页里查找文字匹配的第一个 TextBlock，滚动到可视区并短暂高亮。</summary>
+    private void HighlightKeyword(string keyword)
+    {
+        if (ContentFrame.Content is not DependencyObject page) return;
+        var target = FindTextBlock(page, keyword);
+        if (target == null) return;
+        // 滚动到目标（ScrollViewer 自动把它带进视口）
+        target.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = true });
+        // 短暂高亮：TextBlock 无 Background，用 Foreground 变为主题强调色并闪烁两次提示
+        var oldFg = target.Foreground;
+        var accent = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 140, 0));
+        int ticks = 0;
+        var timer = DispatcherQueue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(350);
+        timer.IsRepeating = true;
+        timer.Tick += (_, _) =>
+        {
+            ticks++;
+            target.Foreground = (ticks % 2 == 1) ? accent : oldFg;
+            if (ticks >= 6) { target.Foreground = oldFg; timer.Stop(); }
+        };
+        target.Foreground = accent;
+        ticks = 1;
+        timer.Start();
+    }
+
+    private static TextBlock? FindTextBlock(DependencyObject root, string keyword)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock tb && !string.IsNullOrEmpty(tb.Text)
+                && tb.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                return tb;
+            var deeper = FindTextBlock(child, keyword);
+            if (deeper != null) return deeper;
+        }
+        return null;
     }
 }
 

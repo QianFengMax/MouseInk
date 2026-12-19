@@ -97,6 +97,7 @@ public static class Strings
         ["program_name"] = ("程序文件名（如：notepad.exe）", "程式檔名（如：notepad.exe）", "Program name (e.g. notepad.exe)"),
         ["exclude_current_list"] = ("当前排除程序列表：", "目前排除程式清單：", "Current excluded programs:"),
         ["reset_warning"] = ("此操作将会丢失所有自定义设置，请小心操作", "此操作將會遺失所有自訂設定，請小心操作", "This operation will lose all custom settings, please operate carefully"),
+        ["search_placeholder"] = ("搜索设置", "搜尋設定", "Search settings"),
     };
 
     public static string T(string key)

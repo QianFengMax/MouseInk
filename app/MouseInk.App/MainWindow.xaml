@@ -20,6 +20,16 @@
                         IsPaneToggleButtonVisible="True"
                         SelectionChanged="Nav_SelectionChanged"
                         Loaded="Nav_Loaded">
+            <NavigationView.AutoSuggestBox>
+                <AutoSuggestBox x:Name="SearchBox"
+                                QueryIcon="Find"
+                                PlaceholderText="搜索设置"
+                                Width="320"
+                                VerticalAlignment="Center"
+                                TextChanged="SearchBox_TextChanged"
+                                QuerySubmitted="SearchBox_QuerySubmitted"
+                                SuggestionChosen="SearchBox_SuggestionChosen"/>
+            </NavigationView.AutoSuggestBox>
             <NavigationView.MenuItems>
                 <NavigationViewItem x:Name="ItemQuickSwitch" Tag="QuickSwitch">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE945;"/></NavigationViewItem.Icon>
