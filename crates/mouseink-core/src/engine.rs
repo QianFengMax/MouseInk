@@ -462,17 +462,32 @@ pub fn should_bypass_target(hwnd: w::HWND) -> bool {
 
 fn detect_screen_edge(pt: w::POINT) -> i32 {
   unsafe {
-    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
-    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
-    if pt.x <= 2 { 0 } else if pt.x >= sw - 3 { 1 } else if pt.y <= 2 { 2 } else if pt.y >= sh - 3 { 3 } else { -1 }
+    // 多屏下只有主显示器（Primary）边缘可触发边缘滚动；副屏边缘不触发。
+    let mon = w::MonitorFromPoint(pt, w::MONITOR_DEFAULTTONEAREST);
+    if mon == 0 { return -1; }
+    let mut mi = w::MONITORINFO::default();
+    if w::GetMonitorInfoW(mon, &mut mi) == 0 { return -1; }
+    const MONITORINFOF_PRIMARY: u32 = 0x1;
+    if mi.dwFlags & MONITORINFOF_PRIMARY == 0 { return -1; }
+    // 用该主显示器的实际矩形边界判断边缘（支持主屏非 0,0 起点或多屏拼接）
+    let l = mi.rcMonitor.left; let t = mi.rcMonitor.top;
+    let r = mi.rcMonitor.right; let b = mi.rcMonitor.bottom;
+    if pt.x <= l + 2 { 0 } else if pt.x >= r - 3 { 1 } else if pt.y <= t + 2 { 2 } else if pt.y >= b - 3 { 3 } else { -1 }
   }
 }
 
 fn detect_screen_corner(pt: w::POINT) -> i32 {
   unsafe {
-    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
-    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
-    let l = pt.x <= 2; let r = pt.x >= sw - 3; let t = pt.y <= 2; let b = pt.y >= sh - 3;
+    // 与边缘滚动一致：仅主显示器四角可触发，副屏不触发。
+    let mon = w::MonitorFromPoint(pt, w::MONITOR_DEFAULTTONEAREST);
+    if mon == 0 { return -1; }
+    let mut mi = w::MONITORINFO::default();
+    if w::GetMonitorInfoW(mon, &mut mi) == 0 { return -1; }
+    const MONITORINFOF_PRIMARY: u32 = 0x1;
+    if mi.dwFlags & MONITORINFOF_PRIMARY == 0 { return -1; }
+    let x1 = mi.rcMonitor.left; let y1 = mi.rcMonitor.top;
+    let x2 = mi.rcMonitor.right; let y2 = mi.rcMonitor.bottom;
+    let l = pt.x <= x1 + 2; let r = pt.x >= x2 - 3; let t = pt.y <= y1 + 2; let b = pt.y >= y2 - 3;
     if l && t { 0 } else if r && t { 1 } else if l && b { 2 } else if r && b { 3 } else { -1 }
   }
 }

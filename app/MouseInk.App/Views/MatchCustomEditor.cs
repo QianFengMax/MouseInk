@@ -15,7 +15,7 @@ public class MatchCustomEditor : Page
     private readonly string _subtitle;
     private readonly string _addLabel;
     private readonly string _emptyText;
-    private readonly StackPanel _list = new() { Spacing = 10 };
+    private readonly StackPanel _list = new() { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
 
     public MatchCustomEditor(string title, string subtitle, string addLabel)
     {
@@ -23,9 +23,10 @@ public class MatchCustomEditor : Page
         _emptyText = "还没有规则，点击左上角按钮添加";
 
         var root = UiKit.Stack(0);
+        root.HorizontalAlignment = HorizontalAlignment.Stretch;
         root.Children.Add(UiKit.Header(_title, _subtitle));
 
-        var addBtn = new Button { Content = _addLabel, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left };
+        var addBtn = new Button { Content = _addLabel, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 16) };
         addBtn.Click += (_, _) =>
         {
             Arr.Add(new JsonObject
@@ -73,18 +74,42 @@ public class MatchCustomEditor : Page
             Margin = new Thickness(0, 0, 0, 8),
         };
 
-        // Header：名称 + 匹配程序数 + 删除
+        // Header：名称 + 匹配程序数 + 启用开关 + 删除
         var headerGrid = new Grid { ColumnSpacing = 8 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var titleStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         titleStack.Children.Add(new TextBlock { Text = string.IsNullOrEmpty(name) ? "（未命名规则）" : name, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var cnt = match?.Count ?? 0;
         titleStack.Children.Add(new TextBlock { Text = $"· 匹配 {cnt} 个程序 · {list.Count} 条手势", FontSize = 12, Foreground = UiKit.Secondary, VerticalAlignment = VerticalAlignment.Center });
         headerGrid.Children.Add(titleStack);
+
+        // 组级启用开关：关闭后这一整组规则（及其专属手势）都不生效。
+        // 遵循 Win11 设置规范：卡片右侧用无文字 ToggleSwitch，仅靠开关状态表达启停。
+        var groupSw = new ToggleSwitch
+        {
+            IsOn = EdgePage.GetBool(group, "Valid", true),
+            MinWidth = 0,
+            OnContent = "",
+            OffContent = "",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        // 点开关时不要连带展开/折叠 Expander
+        groupSw.Toggled += (_, _) =>
+        {
+            group["Valid"] = JsonValue.Create(groupSw.IsOn);
+            App.Config.Save();
+        };
+        groupSw.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => e.Handled = true), true);
+        Grid.SetColumn(groupSw, 1); headerGrid.Children.Add(groupSw);
+
         var del = new Button { Content = "✕", FontSize = 11, MinWidth = 0, Padding = new Thickness(6, 2, 6, 2), VerticalAlignment = VerticalAlignment.Center };
         del.Click += (_, _) => { arr.RemoveAt(index); App.Config.Save(); Reload(); };
-        Grid.SetColumn(del, 1); headerGrid.Children.Add(del);
+        del.AddHandler(Microsoft.UI.Xaml.UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((s, e) => e.Handled = true), true);
+        Grid.SetColumn(del, 2); headerGrid.Children.Add(del);
         exp.Header = headerGrid;
 
         var body = new StackPanel { Spacing = 10 };

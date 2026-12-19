@@ -8,6 +8,8 @@ pub fn find(sign: &str, exe: &str) -> Option<Value> {
   let mut ignore_global = false;
   if let Some(list) = engine::with_config(|c: &Config| c.raw.get("MatchCustom").and_then(Value::as_array).cloned()).flatten() {
     for grp in list {
+      // 组级开关：Valid=false 的整组规则跳过（含其 IgnoreGlobal 也不生效）
+      if !grp.get("Valid").and_then(Value::as_bool).unwrap_or(true) { continue; }
       let matches = grp.get("Match").or_else(|| grp.get("match_exes"));
       let matched = matches.and_then(Value::as_array).map(|a| {
         a.iter().filter_map(Value::as_str).any(|m| m.eq_ignore_ascii_case(exe) || exe.ends_with(&format!(".{}", m.to_ascii_lowercase())) || m.eq_ignore_ascii_case(&format!("{exe}")))

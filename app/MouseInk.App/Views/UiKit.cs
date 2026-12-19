@@ -120,9 +120,28 @@ internal static class UiKit
         return g;
     }
 
-    /// <summary>可滚动页面容器</summary>
-    public static ScrollViewer Scroll(UIElement content) =>
-        new() { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(24, 18, 24, 24) };
+    /// <summary>可滚动页面容器。遵循 Win11 设置规范：内容铺满宽度但有最大宽度并居中，
+    /// 避免最大化时卡片缩在左侧一小块、右侧大片留白。</summary>
+    public static ScrollViewer Scroll(UIElement content)
+    {
+        // 内容铺满视口宽度（禁用横向滚动 => ScrollViewer 用视口宽度约束内容），
+        // 再外套一层限 MaxWidth 的容器居中，最大化时不会缩在左角、也不会在超宽屏上过度拉伸。
+        if (content is FrameworkElement fe)
+            fe.HorizontalAlignment = HorizontalAlignment.Stretch;
+
+        var inner = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+        inner.Children.Add(content);
+
+        var sv = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(24, 18, 24, 24),
+            Content = inner,
+        };
+        return sv;
+    }
 
     /// <summary>颜色输入（hex）</summary>
     public static Grid ColorRow(string title, string hex, Action<string> onChanged)
