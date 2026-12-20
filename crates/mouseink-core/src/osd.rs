@@ -2,7 +2,7 @@
 use crate::engine;
 use crate::winapi as w;
 use serde_json::Value;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 static H_TRACE: AtomicIsize = AtomicIsize::new(0);
@@ -20,6 +20,9 @@ static BANNER_TEXT: Mutex<(String, String, u32)> = Mutex::new((String::new(), St
 static IME_TEXT: Mutex<String> = Mutex::new(String::new());
 static CAPS_TEXT: Mutex<String> = Mutex::new(String::new());
 static TRACE_LABEL: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+/// 一次性抑制：手势结束后已隐藏并释放画布，拦截随后排队的 WM_RENDER_TRACE 重新显示轨迹。
+/// （低层钩子 → PostMessage(WM_RENDER_TRACE)，与 WM_RBUTTONUP 的 hide 天然存在顺序竞态）
+static TRACE_SUPPRESS: AtomicBool = AtomicBool::new(false);
 static LAST_CAPS: Mutex<bool> = Mutex::new(false);
 static LAST_ZH: Mutex<i32> = Mutex::new(-1);
 static TRACE_FRAMES: AtomicUsize = AtomicUsize::new(0);
@@ -201,6 +204,8 @@ pub fn reset_gesture_color() {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
   };
   *TRACE_COLOR.lock().unwrap() = c;
+  // 新手势开始：解除上一轮的抑制，允许本轮渲染轨迹
+  TRACE_SUPPRESS.store(false, Ordering::Release);
 }
 
 fn pseudo_rand() -> u32 {
@@ -211,6 +216,9 @@ fn pseudo_rand() -> u32 {
 pub fn render_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
   if hwnd == 0 { return; }
+  // 手势已结束隐藏：丢弃仍在队列里的迟到渲染请求，避免把轨迹重新画回原地。
+  // 用 load（不清位）：可能同时有多帧迟到请求排队，全部丢弃；仅在开始新手势时复位。
+  if TRACE_SUPPRESS.load(Ordering::Acquire) { return; }
   let (points, active) = engine::trace_points();
   let frame = TRACE_FRAMES.fetch_add(1, Ordering::SeqCst);
   if frame == 0 { log_osd(&format!("trace: first render pts={} active={}", points.len(), active)); }
@@ -655,6 +663,8 @@ fn show_ime_tip(text: &str) {
 }
 
 pub fn hide_trace() {
+  // 先置位抑制标志，拦住所有已排队但尚未处理的 WM_RENDER_TRACE，防止把轨迹重新显示回原地
+  TRACE_SUPPRESS.store(true, Ordering::Release);
   let hwnd = H_TRACE.load(Ordering::SeqCst);
   if hwnd == 0 { return; }
   unsafe { w::KillTimer(hwnd, TIMER_TRACE_HIDE); }
