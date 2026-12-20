@@ -95,7 +95,7 @@ fn angle_seg(angle: f64) -> &'static str {
 }
 
 /// 方向链识别：把轨迹切成方向段并拼接成 Sign（原版 classify_direction_chain）
-fn classify_direction_chain(points: &[MiPoint]) -> String {
+pub fn classify_direction_chain(points: &[MiPoint]) -> String {
   if points.len() < 2 { return String::new(); }
   let raw: Vec<P> = points.iter().map(|p| P { x: p.x as f64, y: p.y as f64 }).collect();
   let mut dirs: Vec<&str> = Vec::new();

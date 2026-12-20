@@ -37,7 +37,7 @@ public sealed class GestureSettingsPage : Page
         // 样式设置
         var g3 = UiKit.Stack();
         g3.Children.Add(UiKit.GroupTitle(Strings.T("style")));
-        g3.Children.Add(UiKit.NumberRow(Strings.T("start_distance"), UiKit.GetI(mg, "StartDistance", 5), 1, 100, v => UiKit.SetI(mg, "StartDistance", (int)v), "px"));
+        g3.Children.Add(UiKit.NumberRow(Strings.T("start_distance"), UiKit.GetI(mg, "StartDistance", 16), 1, 100, v => UiKit.SetI(mg, "StartDistance", (int)v), "px"));
         g3.Children.Add(UiKit.NumberRow(Strings.T("timeout"), UiKit.GetI(mg, "Timeout", 1000), 100, 10000, v => UiKit.SetI(mg, "Timeout", (int)v), "ms"));
         g3.Children.Add(UiKit.NumberRow(Strings.T("sensitive"), UiKit.GetI(mg, "Sensitive", 50), 0, 100, v => UiKit.SetI(mg, "Sensitive", (int)v)));
         g3.Children.Add(UiKit.NumberRow("字体大小", UiKit.GetI(mg, "FontSize", 26), 8, 72, v => UiKit.SetI(mg, "FontSize", (int)v)));

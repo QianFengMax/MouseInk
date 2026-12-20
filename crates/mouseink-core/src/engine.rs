@@ -47,7 +47,7 @@ struct GestureState {
   alt_drag_start_pt: w::POINT, alt_drag_start_rc: w::RECT,
   active_corner: i32, injecting_rbutton: bool, tempstr: String, last_ctrl_c_tick: u64,
   hidden_tray: Vec<w::HWND>, pending_actions: Option<Value>, pending_target: w::HWND,
-  brightness: i32,
+  brightness: i32, target_exe: String, last_preview_tick: u64,
 }
 
 static STATE: std::sync::LazyLock<Mutex<GestureState>> = std::sync::LazyLock::new(|| Mutex::new(GestureState::new_const()));
@@ -65,7 +65,7 @@ impl GestureState {
       alt_drag_start_rc: w::RECT { left: 0, top: 0, right: 0, bottom: 0 },
       active_corner: -1, injecting_rbutton: false, tempstr: String::new(),
       last_ctrl_c_tick: 0, hidden_tray: Vec::new(), pending_actions: None, pending_target: 0,
-      brightness: 100,
+      brightness: 100, target_exe: String::new(), last_preview_tick: 0,
     }
   }
 }
@@ -448,16 +448,60 @@ pub fn window_exe_name(hwnd: w::HWND) -> String {
 }
 
 pub fn should_bypass_target(hwnd: w::HWND) -> bool {
-  if is_paused() { return true; }
   let exe = window_exe_name(hwnd);
+  should_bypass_with_exe(hwnd, &exe)
+}
+
+fn should_bypass_with_exe(hwnd: w::HWND, exe: &str) -> bool {
+  if is_paused() { return true; }
   let excluded = with_config(|c| {
     c.raw.get("Excludes").and_then(Value::as_array).map(|a| {
-      a.iter().filter_map(Value::as_str).any(|x| x.eq_ignore_ascii_case(&exe))
+      a.iter().filter_map(Value::as_str).any(|x| x.eq_ignore_ascii_case(exe))
     }).unwrap_or(false)
   }).unwrap_or(false);
   if excluded { return true; }
   let ignore_fs = with_config(|c| c.get_bool("IgnoreFullScreen", true)).unwrap_or(true);
   ignore_fs && is_window_fullscreen(hwnd)
+}
+
+/// Windows 外壳窗口（任务栏/开始菜单/托盘溢出等）：右键直接放行，不拦截不重放，保证原生零延迟。
+fn is_shell_surface_class(cls: &str) -> bool {
+  // 仅任务栏/托盘溢出等真正的系统外壳区域；不放行普通 UWP 窗口（手势仍应可用）。
+  matches!(cls,
+    "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "TopLevelWindowForOverflowXamlIsland"
+    | "NotifyIconOverflowWindow" | "ForegroundStaging")
+}
+
+/// 手势 Sign 转成可读中文名，用于绘制过程中的文字预览。
+fn gesture_display_name(sign: &str) -> String {
+  let part = |p: &str| -> String {
+    match p {
+      "UP" => "上".into(), "DOWN" => "下".into(), "LEFT" => "左".into(), "RIGHT" => "右".into(),
+      "/ UP" => "右上".into(), "\\ DOWN" => "右下".into(), "/ DOWN" => "左下".into(), "\\ UP" => "左上".into(),
+      "SQUARE" => "方形".into(), "SQUARE 2" => "方形(反向)".into(),
+      "WheelSwitchUp" => "滚轮切换↑".into(), "WheelSwitchDown" => "滚轮切换↓".into(),
+      other => other.to_string(),
+    }
+  };
+  if sign.contains('-') {
+    sign.split('-').map(part).collect::<Vec<_>>().join(" → ")
+  } else { part(sign) }
+}
+
+fn recognize_points(points: &[w::POINT], target_exe: &str) -> (recognizer::Recognition, bool, bool) {
+  let mi_pts: Vec<crate::ffi::MiPoint> = points.iter().map(|p| crate::ffi::MiPoint { x: p.x, y: p.y }).collect();
+  let (sens, sd, gestures, draw_result) = with_config(|c| {
+    let mg = c.raw.get("MouseGesture");
+    (
+      mg.and_then(|g| g.get("Sensitive")).and_then(Value::as_i64).unwrap_or(50) as i32,
+      mg.and_then(|g| g.get("StartDistance")).and_then(Value::as_i64).unwrap_or(16) as i32,
+      c.raw.get("Gestures").cloned().unwrap_or(Value::Array(vec![])),
+      mg.and_then(|g| g.get("DrawResult")).and_then(Value::as_bool).unwrap_or(true),
+    )
+  }).unwrap_or((50, 16, Value::Array(vec![]), true));
+  let rec = recognizer::recognize_with_templates(&mi_pts, sens, sd, &gestures);
+  let matched = if rec.sign.is_empty() { false } else { crate::matchrule::find(&rec.sign, target_exe).is_some() };
+  (rec, matched, draw_result)
 }
 
 fn detect_screen_edge(pt: w::POINT) -> i32 {
@@ -520,8 +564,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
     let mg = c.raw.get("MouseGesture");
     let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
     let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
-    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 10) as i32, gi("Timeout", 1000) as u64)
-  }).unwrap_or((true, true, 5, 1000));
+    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 16) as i32, gi("Timeout", 1000) as u64)
+  }).unwrap_or((true, true, 16, 1000));
   let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open)
     = with_config(|c| (
       c.get_bool("FastPaste", true), c.get_bool("AltDrag", true), c.get_bool("WheelAltControl", true),
@@ -622,15 +666,24 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
   if gs_open {
     if msg == w::WM_RBUTTONDOWN {
       let root = w::GetAncestor(w::WindowFromPoint(pt), w::GA_ROOT);
-      let bypass = should_bypass_target(root);
+      let cls = hwnd_class(root);
+      // 任务栏/开始菜单等系统外壳：直接放行原生右键，避免"吞下再重放"带来的延迟。
+      if is_shell_surface_class(&cls) {
+        return w::CallNextHookEx(hook, code, wp, lp);
+      }
+      let exe = window_exe_name(root);
+      let bypass = should_bypass_with_exe(root, &exe);
       log_start(&format!("mouse: RBUTTONDOWN pt=({},{}) root=0x{:X} cls={} exe={} bypass={}",
-        pt.x, pt.y, root, hwnd_class(root), window_exe_name(root), bypass));
+        pt.x, pt.y, root, cls, exe, bypass));
       if !bypass {
+        // 开始新手势：清掉上一次残留的轨迹/预览文字
+        crate::osd::hide_trace();
+        crate::osd::set_trace_label("", false);
         let mut st = STATE.lock().unwrap();
         st.rbutton_down = true; st.gesture_active = false; st.wheel_switched = false;
         st.trace_render_pending = false;
-        st.down_tick = now_ms(); st.last_move_tick = st.down_tick;
-        st.start_pt = pt; st.target_hwnd = root;
+        st.down_tick = now_ms(); st.last_move_tick = st.down_tick; st.last_preview_tick = 0;
+        st.start_pt = pt; st.target_hwnd = root; st.target_exe = exe;
         st.points.clear(); st.points.push(pt);
         drop(st);
         crate::osd::reset_gesture_color();
@@ -638,26 +691,56 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
         return 1;
       }
     } else if msg == w::WM_MOUSEMOVE {
-      let (down, active) = { let st = STATE.lock().unwrap(); (st.rbutton_down, st.gesture_active) };
-      if down {
+      let mut preview: Option<(Vec<w::POINT>, String)> = None;
+      let mut need_post = false;
+      {
         let mut st = STATE.lock().unwrap();
-        if !active {
-          let dx = pt.x - st.start_pt.x; let dy = pt.y - st.start_pt.y;
-          if (dx*dx+dy*dy) as f64 >= (start_dist as f64) * (start_dist as f64) { st.gesture_active = true; }
-        }
-        if st.gesture_active {
-          st.last_move_tick = now_ms();
-          let need_push = match st.points.last() {
-            None => true,
-            Some(last) => { let dx = pt.x - last.x; let dy = pt.y - last.y; ((dx*dx+dy*dy) as f64).sqrt() >= 3.0 }
-          };
-          if need_push { st.points.push(pt); }
-          if !st.trace_render_pending {
-            st.trace_render_pending = true;
-            let hwnd = MAIN_HWND.load(Ordering::SeqCst);
-            if hwnd != 0 { w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0); }
+        if st.rbutton_down {
+          if !st.gesture_active {
+            let dx = pt.x - st.start_pt.x; let dy = pt.y - st.start_pt.y;
+            if (dx*dx+dy*dy) as f64 >= (start_dist as f64) * (start_dist as f64) {
+              st.gesture_active = true;
+              st.last_preview_tick = 0;
+            }
+          }
+          if st.gesture_active {
+            let now = now_ms();
+            st.last_move_tick = now;
+            let need_push = match st.points.last() {
+              None => true,
+              Some(last) => { let dx = pt.x - last.x; let dy = pt.y - last.y; ((dx*dx+dy*dy) as f64).sqrt() >= 3.0 }
+            };
+            if need_push { st.points.push(pt); }
+            // 轨迹实时识别（节流 50ms），更新预览文字
+            if need_push && st.points.len() >= 2 && now.saturating_sub(st.last_preview_tick) >= 50 {
+              st.last_preview_tick = now;
+              preview = Some((st.points.clone(), st.target_exe.clone()));
+            }
+            if !st.trace_render_pending {
+              st.trace_render_pending = true;
+              need_post = true;
+            }
           }
         }
+      }
+      if let Some((pts, exe)) = preview {
+        // 预览只用方向链（极轻量，不做 DTW），避免低层钩子线程出现延迟
+        let draw_result = with_config(|c| c.raw.get("MouseGesture")
+          .and_then(|g| g.get("DrawResult")).and_then(Value::as_bool).unwrap_or(true)).unwrap_or(true);
+        if draw_result {
+          let mi_pts: Vec<crate::ffi::MiPoint> = pts.iter().map(|p| crate::ffi::MiPoint { x: p.x, y: p.y }).collect();
+          let sign = recognizer::classify_direction_chain(&mi_pts);
+          if sign.is_empty() {
+            crate::osd::set_trace_label("", false);
+          } else {
+            let matched = crate::matchrule::find(&sign, &exe).is_some();
+            crate::osd::set_trace_label(&gesture_display_name(&sign), matched);
+          }
+        }
+      }
+      if need_post {
+        let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+        if hwnd != 0 { w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0); }
       }
     } else if msg == w::WM_MOUSEWHEEL && wheel_switch {
       let (down, active, target) = { let st = STATE.lock().unwrap(); (st.rbutton_down, st.gesture_active, st.target_hwnd) };
@@ -672,48 +755,58 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
         }
       }
     } else if msg == w::WM_RBUTTONUP {
-      let (down, active, wheel_sw, points, target, last_move) = {
+      let (down, active, wheel_sw, points, target, target_exe, last_move) = {
         let mut st = STATE.lock().unwrap();
-        let r = (st.rbutton_down, st.gesture_active, st.wheel_switched, st.points.clone(), st.target_hwnd, st.last_move_tick);
-        st.rbutton_down = false; st.trace_render_pending = false;
+        let r = (st.rbutton_down, st.gesture_active, st.wheel_switched, st.points.clone(),
+                 st.target_hwnd, st.target_exe.clone(), st.last_move_tick);
+        st.rbutton_down = false; st.gesture_active = false; st.trace_render_pending = false;
         r
       };
       if down {
-        crate::osd::hide_trace();
         if wheel_sw {
-          let mut st = STATE.lock().unwrap();
-          st.gesture_active = false; st.wheel_switched = false;
+          crate::osd::hide_trace();
+          STATE.lock().unwrap().wheel_switched = false;
           return 1;
         }
         if active {
-          STATE.lock().unwrap().gesture_active = false;
           log_start(&format!("mouse: RBUTTONUP active pts={}", points.len()));
           let idle = now_ms().saturating_sub(last_move);
+          let mut keep_result = false;
           if timeout == 0 || idle <= timeout {
             record_gesture_geometry(&points);
             let add_mode = with_config(|c| c.raw.get("MouseGesture").and_then(|g| g.get("AddMode"))
               .and_then(Value::as_bool).unwrap_or(false)).unwrap_or(false);
             if add_mode {
+              crate::osd::hide_trace();
               crate::addgesture::show(&points);
             } else {
-              let mi_pts: Vec<crate::ffi::MiPoint> = points.iter().map(|p| crate::ffi::MiPoint { x: p.x, y: p.y }).collect();
-              let (sens, sd) = with_config(|c| (
-                c.raw.get("MouseGesture").and_then(|g| g.get("Sensitive")).and_then(Value::as_i64).unwrap_or(50) as i32,
-                c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(Value::as_i64).unwrap_or(10) as i32))
-                .unwrap_or((50, 10));
-              let gestures = with_config(|c| c.raw.get("Gestures").cloned().unwrap_or(Value::Array(vec![])))
-                .unwrap_or(Value::Array(vec![]));
-              let rec = recognizer::recognize_with_templates(&mi_pts, sens, sd, &gestures);
+              let (rec, matched, draw_result) = recognize_points(&points, &target_exe);
               log_start(&format!("mouse: recognize sign={:?} conf={:.2}", rec.sign, rec.confidence));
               if !rec.sign.is_empty() {
-                let exe = window_exe_name(target);
-                if let Some(rule) = crate::matchrule::find(&rec.sign, &exe) { queue_actions(rule, target); }
-                log_start(&format!("mouse: rule found for {} in {}", rec.sign, exe));
+                if let Some(rule) = crate::matchrule::find(&rec.sign, &target_exe) { queue_actions(rule, target); }
+                log_start(&format!("mouse: gesture {} matched={} in {}", rec.sign, matched, target_exe));
+                if draw_result {
+                  let name = gesture_display_name(&rec.sign);
+                  if !name.is_empty() {
+                    // 结束时短暂保留轨迹 + 结果文字（DrawResult），700ms 后自动隐藏
+                    crate::osd::set_trace_label(&name, matched);
+                    let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+                    if hwnd != 0 {
+                      w::PostMessageW(hwnd, WM_RENDER_TRACE, 0, 0);
+                      crate::osd::schedule_trace_hide(700);
+                      keep_result = true;
+                    }
+                  }
+                }
               }
+              if !keep_result { crate::osd::hide_trace(); }
             }
+          } else {
+            crate::osd::hide_trace();
           }
           return 1;
         }
+        crate::osd::hide_trace();
         { STATE.lock().unwrap().injecting_rbutton = true; }
         let mut d = w::INPUT::mouse(w::MOUSEINPUT { dwFlags: w::MOUSEEVENTF_RIGHTDOWN, ..Default::default() });
         let mut u = w::INPUT::mouse(w::MOUSEINPUT { dwFlags: w::MOUSEEVENTF_RIGHTUP, ..Default::default() });

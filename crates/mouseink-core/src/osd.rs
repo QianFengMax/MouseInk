@@ -25,8 +25,17 @@ static TRACE_FRAMES: AtomicUsize = AtomicUsize::new(0);
 const TIMER_BANNER: usize = 9001;
 const TIMER_IME_HIDE: usize = 9002;
 const TIMER_CAPS_HIDE: usize = 9003;
+const TIMER_TRACE_HIDE: usize = 9004;
 const TIMER_IME_FOLLOW: usize = 9010;
 const TIMER_CAPS_FOLLOW: usize = 9011;
+
+/// 系统 DPI 缩放系数（96 DPI = 1.0），用于 OSD 字号/间距按物理像素适配。
+fn dpi_scale() -> f64 {
+  unsafe {
+    let dpi = w::GetDpiForSystem();
+    if dpi == 0 { 1.0 } else { (dpi as f64 / 96.0).clamp(1.0, 4.0) }
+  }
+}
 
 fn log_osd(msg: &str) {
   if let Ok(exe) = std::env::current_exe() {
@@ -273,7 +282,7 @@ pub fn render_trace() {
           let c = *TRACE_COLOR.lock().unwrap();
           ((c & 0xFF) as u8, ((c >> 8) & 0xFF) as u8, ((c >> 16) & 0xFF) as u8)
         } else { rgb_parts(&fail_color) };
-        let em = (font_size.max(14) as f64 * 1.45) as i32;
+        let em = (font_size.max(14) as f64 * 1.45 * dpi_scale()) as i32;
         // 结果文字：主屏水平居中、距底 Offset
         let cx = w::GetSystemMetrics(w::SM_CXSCREEN) / 2;
         let screen_bottom = w::GetSystemMetrics(w::SM_CYSCREEN);
@@ -476,32 +485,54 @@ pub fn show_keycast(chord: &str, duration_ms: u32) {
     let k = c.raw.get("Keycast");
     let gi = |key: &str, d: i64| k.and_then(|x| x.get(key)).and_then(Value::as_i64).unwrap_or(d) as i32;
     let gs = |key: &str, d: &str| k.and_then(|x| x.get(key)).and_then(Value::as_str).unwrap_or(d).to_string();
-    (gi("X", 40), gi("Y", 84), gi("FontSize", 24), gs("BackgroundColor", "#353535"),
+    (gi("X", 5), gi("Y", 5), gi("FontSize", 28), gs("BackgroundColor", "#353535"),
      gs("TextColor", "#FFFFFF"), gs("TextShadowColor", "#141414"), gi("Fade", 5))
-  }).unwrap_or((40, 84, 24, "#353535".into(), "#FFFFFF".into(), "#141414".into(), 5));
+  }).unwrap_or((5, 5, 28, "#353535".into(), "#FFFFFF".into(), "#141414".into(), 5));
   let _ = fade;
-  let (tw, th) = text_size_mw(chord, fs);
-  let wndw = (tw + 36).clamp(80, 900);
-  let wndh = (th + 22).clamp(40, 180);
+  let scale = dpi_scale();
+  let fs_px = ((fs.max(8) as f64) * scale).round() as i32;
+  let pad_x = (16.0 * scale).round() as i32;
+  let pad_y = (9.0 * scale).round() as i32;
+  let (tw, th) = text_size_mw(chord, fs_px);
+  let wndw = (tw + pad_x * 2).clamp((80.0 * scale) as i32, (1200.0 * scale) as i32);
+  let wndh = (th + pad_y * 2).clamp((40.0 * scale) as i32, (240.0 * scale) as i32);
   unsafe {
-    let sw = w::GetSystemMetrics(w::SM_CXSCREEN);
-    let sh = w::GetSystemMetrics(w::SM_CYSCREEN);
-    let x = (sw * kc_x.clamp(5, 95) / 100) - wndw / 2;
-    let y = (sh * kc_y.clamp(5, 95) / 100) - wndh / 2;
+    let mut wa = w::RECT::default();
+    w::SystemParametersInfoW(w::SPI_GETWORKAREA, 0, (&mut wa as *mut w::RECT) as *mut core::ffi::c_void, 0);
+    let (wl, wt, ww, wh) = if wa.right > wa.left && wa.bottom > wa.top {
+      (wa.left, wa.top, wa.right - wa.left, wa.bottom - wa.top)
+    } else {
+      (0, 0, w::GetSystemMetrics(w::SM_CXSCREEN), w::GetSystemMetrics(w::SM_CYSCREEN))
+    };
+    let (mut x, mut y) = if kc_x <= 10 && kc_y <= 10 {
+      // 左上角停靠（按键回显优先显示在屏幕左上角）
+      let margin = (20.0 * scale).round() as i32;
+      (wl + margin, wt + margin)
+    } else {
+      let cx = wl + ww * kc_x.clamp(5, 95) / 100;
+      let cy = wt + wh * kc_y.clamp(5, 95) / 100;
+      (cx - wndw / 2, cy - wndh / 2)
+    };
+    // 避免超出工作区
+    x = x.clamp(wl, (wl + ww - wndw).max(wl));
+    y = y.clamp(wt, (wt + wh - wndh).max(wt));
     w::SetWindowPos(hwnd, w::HWND_TOPMOST, x, y, wndw, wndh, w::SWP_NOACTIVATE);
     let Some(s) = make_surface(hwnd, wndw, wndh) else { return; };
     let (br, bg_, bb) = rgb_parts(&bg);
-    draw_pill(s.hdc, 0, 0, wndw, wndh, 10, (br as u32)|((bg_ as u32)<<8)|((bb as u32)<<16));
-    let font = w::CreateFontW_manual(-fs, 700);
+    draw_pill(s.hdc, 0, 0, wndw, wndh, (10.0 * scale) as i32, (br as u32)|((bg_ as u32)<<8)|((bb as u32)<<16));
+    let font = w::CreateFontW_manual(-fs_px, 700);
     let old = w::SelectObject(s.hdc, font);
     w::SetBkMode(s.hdc, w::TRANSPARENT);
     let wtext = w::wide(chord);
     let (cr, cg, cb2) = rgb_parts(&tc);
     let (sr, sg, sb) = rgb_parts(&sc);
+    let tx = pad_x;
+    let ty = (wndh - th) / 2;
+    let sh_off = (2.0 * scale).round() as i32;
     w::SetTextColor(s.hdc, (sr as u32)|((sg as u32)<<8)|((sb as u32)<<16));
-    w::TextOutW(s.hdc, 18 + 2, (wndh - th)/2 + 2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
+    w::TextOutW(s.hdc, tx + sh_off, ty + sh_off, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
     w::SetTextColor(s.hdc, (cr as u32)|((cg as u32)<<8)|((cb2 as u32)<<16));
-    w::TextOutW(s.hdc, 18, (wndh - th)/2, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
+    w::TextOutW(s.hdc, tx, ty, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
     w::SelectObject(s.hdc, old); w::DeleteObject(font);
     push_surface(hwnd, &s, 0, 0);
     free_surface(s);
@@ -617,10 +648,22 @@ fn show_ime_tip(text: &str) {
 pub fn hide_trace() {
   let hwnd = H_TRACE.load(Ordering::SeqCst);
   if hwnd == 0 { return; }
+  unsafe { w::KillTimer(hwnd, TIMER_TRACE_HIDE); }
   let vis = unsafe { w::IsWindowVisible(hwnd) } != 0;
   let frames = TRACE_FRAMES.swap(0, Ordering::SeqCst);
   unsafe { w::ShowWindow(hwnd, w::SW_HIDE); }
-  log_osd(&format!("trace: hide vis={} frames={}", vis, frames));
+  *TRACE_LABEL.lock().unwrap() = (String::new(), false);
+  if vis || frames > 0 { log_osd(&format!("trace: hide vis={} frames={}", vis, frames)); }
+}
+
+/// 手势结束后延迟隐藏轨迹（用于展示结果文字 DrawResult）。
+pub fn schedule_trace_hide(ms: u32) {
+  let hwnd = H_TRACE.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  unsafe {
+    w::KillTimer(hwnd, TIMER_TRACE_HIDE);
+    w::SetTimer(hwnd, TIMER_TRACE_HIDE, ms.max(100), std::ptr::null_mut());
+  }
 }
 
 pub fn set_trace_label(label: &str, matched: bool) {
@@ -629,6 +672,7 @@ pub fn set_trace_label(label: &str, matched: bool) {
 
 unsafe extern "system" fn trace_wndproc(h: w::HWND, msg: u32, wp: usize, lp: isize) -> isize {
   match msg {
+    w::WM_TIMER if wp == TIMER_TRACE_HIDE => { hide_trace(); 0 }
     w::WM_CLOSE => 0,
     _ => w::DefWindowProcW(h, msg, wp, lp),
   }

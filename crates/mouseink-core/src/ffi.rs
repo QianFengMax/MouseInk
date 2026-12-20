@@ -76,7 +76,7 @@ fn into_cstring(s: String) -> *mut c_char { CString::new(s).unwrap_or_default().
   let slice = std::slice::from_raw_parts(pts, len as usize);
   let (gestures, sd) = crate::engine::with_config(|c| (
     c.raw.get("Gestures").cloned().unwrap_or(serde_json::Value::Array(Vec::new())),
-    c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(serde_json::Value::as_i64).unwrap_or(5) as i32))
+    c.raw.get("MouseGesture").and_then(|g| g.get("StartDistance")).and_then(serde_json::Value::as_i64).unwrap_or(16) as i32))
     .unwrap_or((serde_json::Value::Array(Vec::new()), 5));
   let rec = crate::recognizer::recognize_with_templates(slice, sensitive, sd, &gestures);
   let name = rec.name();

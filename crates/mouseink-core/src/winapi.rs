@@ -402,6 +402,7 @@ extern "system" {
   pub fn SetMenuInfo(hMenu: isize, lpcmi: *const MENUINFO) -> i32;
   pub fn IsWindowVisible(hWnd: HWND) -> i32;
   pub fn GetSystemMetrics(nIndex: i32) -> i32;
+  pub fn GetDpiForSystem() -> u32;
   pub fn LoadCursorW(hInst: HINSTANCE, lpCursorName: isize) -> HCURSOR;
   pub fn GetAsyncKeyState(vKey: i32) -> i16;
   pub fn GetKeyState(vKey: i32) -> i16;

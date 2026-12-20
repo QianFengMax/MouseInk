@@ -23,7 +23,7 @@ pub struct MouseGestureConfig {
   #[serde(default = "d8")] pub offset: i32,
 }
 fn yes() -> bool { true }
-fn d10() -> i32 { 5 }   // 原版 StartDistance 默认 5
+fn d10() -> i32 { 16 }  // 手势起始距离默认 16px（避免右键轻碰误触发）
 fn d1000() -> u64 { 1000 }
 fn d3() -> i32 { 3 }
 fn d50() -> i32 { 50 }
@@ -34,7 +34,7 @@ fn draw_color() -> String { "#E47542".into() }
 
 impl Default for MouseGestureConfig {
   fn default() -> Self {
-    Self { open: true, wheel_switch: true, start_distance: 5, timeout: 1000,
+    Self { open: true, wheel_switch: true, start_distance: 16, timeout: 1000,
       restore_event: false, add_mode: false, fail_color: fail_color(), draw_color: draw_color(),
       draw_result: true, draw_trace: true, trace_width: 3, trace_arrow: true,
       sensitive: 50, font_size: 26, offset: 150 }

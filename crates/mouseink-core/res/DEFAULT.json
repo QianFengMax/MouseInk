@@ -941,14 +941,14 @@
   "Keycast": {
     "BackgroundColor": "#353535",
     "Fade": 5,
-    "FontSize": 24,
+    "FontSize": 28,
     "IgnoreSingle": false,
     "Open": false,
     "Space": 10,
     "TextColor": "#FFFFFF",
     "TextShadowColor": "#141414",
-    "X": 40,
-    "Y": 84
+    "X": 5,
+    "Y": 5
   },
   "Language": "auto",
   "Locales": {
@@ -1497,7 +1497,7 @@
     "RandColor": false,
     "RestoreEvent": false,
     "Sensitive": 50,
-    "StartDistance": 5,
+    "StartDistance": 16,
     "Timeout": 1000,
     "TraceArrow": true,
     "TraceWidth": 3,
