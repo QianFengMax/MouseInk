@@ -40,6 +40,13 @@ pub fn screenshot_action(cfg: &Config, kind: &str, mode: &str, flags: &str, targ
     }
   };
   if rc.right - rc.left < 4 || rc.bottom - rc.top < 4 { return; }
+
+  // 关键：手势轨迹 / 预览文字是我们自己的全屏分层窗口，截屏用 CAPTUREBLT 会把它一起截进去
+  // （逆时针画方贴图时会看到手势线）。截屏前先隐藏轨迹，并等 1~2 个合成帧确保从屏幕消失。
+  // 仅在基于手势框截取（has_rect）或贴图/OCR 等需要干净画面时隐藏，普通截图也一并隐藏更稳妥。
+  crate::osd::hide_trace();
+  std::thread::sleep(std::time::Duration::from_millis(40));
+
   if mode == "pip" { create_pip(rc); return; }
   let Some(hbm) = capture(rc, draw_cursor) else { return; };
   match mode.as_str() {

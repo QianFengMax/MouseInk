@@ -12,6 +12,8 @@ static H_CAPS: AtomicIsize = AtomicIsize::new(0);
 static TRACE_COLOR: Mutex<u32> = Mutex::new(0x004275E4);
 /// 常驻轨迹画布（避免每帧分配 10MB DIB + 全屏扫 alpha）
 static TRACE_SURF: Mutex<Option<Surface>> = Mutex::new(None);
+/// 按键回显常驻画布（复用，避免每次按键都 create/delete DIB）
+static KEYCAST_SURF: Mutex<Option<Surface>> = Mutex::new(None);
 /// 上一帧绘制区域（下一帧只清这一块）
 static TRACE_DIRTY: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 static BANNER_TEXT: Mutex<(String, String, u32)> = Mutex::new((String::new(), String::new(), 0));
@@ -516,8 +518,15 @@ pub fn show_keycast(chord: &str, duration_ms: u32) {
     // 避免超出工作区
     x = x.clamp(wl, (wl + ww - wndw).max(wl));
     y = y.clamp(wt, (wt + wh - wndh).max(wt));
+    // 复用常驻画布（尺寸相同则不重建，避免每次按键都建/删 DIB Section）
+    let mut guard = KEYCAST_SURF.lock().unwrap();
+    let need_new = match guard.as_ref() { Some(s) => s.w != wndw || s.h != wndh, None => true };
+    if need_new {
+      if let Some(old) = guard.take() { free_surface(old); }
+      match make_surface(hwnd, wndw, wndh) { Some(s) => { *guard = Some(s); }, None => return }
+    }
+    let s = guard.as_ref().unwrap();
     w::SetWindowPos(hwnd, w::HWND_TOPMOST, x, y, wndw, wndh, w::SWP_NOACTIVATE);
-    let Some(s) = make_surface(hwnd, wndw, wndh) else { return; };
     let (br, bg_, bb) = rgb_parts(&bg);
     draw_pill(s.hdc, 0, 0, wndw, wndh, (10.0 * scale) as i32, (br as u32)|((bg_ as u32)<<8)|((bb as u32)<<16));
     let font = w::CreateFontW_manual(-fs_px, 700);
@@ -534,8 +543,8 @@ pub fn show_keycast(chord: &str, duration_ms: u32) {
     w::SetTextColor(s.hdc, (cr as u32)|((cg as u32)<<8)|((cb2 as u32)<<16));
     w::TextOutW(s.hdc, tx, ty, wtext.as_ptr(), w::lstrlenW(wtext.as_ptr()));
     w::SelectObject(s.hdc, old); w::DeleteObject(font);
-    push_surface(hwnd, &s, 0, 0);
-    free_surface(s);
+    push_surface_raw(hwnd, s, x, y);
+    drop(guard);
     w::ShowWindow(hwnd, w::SW_SHOWNOACTIVATE);
     w::SetTimer(hwnd, TIMER_BANNER, duration_ms.max(400), std::ptr::null_mut());
   }
@@ -653,6 +662,10 @@ pub fn hide_trace() {
   let frames = TRACE_FRAMES.swap(0, Ordering::SeqCst);
   unsafe { w::ShowWindow(hwnd, w::SW_HIDE); }
   *TRACE_LABEL.lock().unwrap() = (String::new(), false);
+  // 释放常驻的全屏分层画布（约 25MB）：手势结束即释放，下次手势再按需重建，
+  // 避免常驻大块 GDI 内存。TRACE_SURF 为空时 render_trace 会重新 make_surface。
+  if let Some(old) = TRACE_SURF.lock().unwrap().take() { free_surface(old); }
+  *TRACE_DIRTY.lock().unwrap() = None;
   if vis || frames > 0 { log_osd(&format!("trace: hide vis={} frames={}", vis, frames)); }
 }
 

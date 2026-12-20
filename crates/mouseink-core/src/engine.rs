@@ -2,7 +2,7 @@
 //! 规格来源：docs/RE/main.md
 use crate::{actions, config::Config, recognizer, winapi as w};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub const WM_TRAYICON: u32 = w::WM_APP + 101;
@@ -79,6 +79,59 @@ pub fn with_config<T>(f: impl FnOnce(&Config) -> T) -> Option<T> {
 pub fn set_config(c: Config) {
   let slot = CONFIG.get_or_init(|| Mutex::new(c.clone()));
   *slot.lock().unwrap() = c;
+  refresh_hot_cfg();
+}
+
+/// 低层钩子热路径用的配置快照（无锁读取，避免鼠标移动时每秒上千次 Mutex 加锁）。
+/// 配置只在 reload/保存时变化，故用 AtomicPtr 指向一份不可变快照；更新时替换指针。
+#[derive(Clone, Copy)]
+struct HotCfg {
+  gs_open: bool, wheel_switch: bool, start_dist: i32, timeout: u64,
+  fast_paste: bool, alt_drag: bool, wheel_alt: bool, auto_clip: bool,
+  quick_jump: bool, wheel_edge_open: bool, hot_corner_open: bool,
+}
+impl HotCfg {
+  const fn default_() -> Self {
+    Self { gs_open: true, wheel_switch: true, start_dist: 16, timeout: 1000,
+      fast_paste: true, alt_drag: true, wheel_alt: true, auto_clip: false,
+      quick_jump: false, wheel_edge_open: true, hot_corner_open: false }
+  }
+}
+static HOT_CFG: AtomicPtr<HotCfg> = AtomicPtr::new(std::ptr::null_mut());
+/// 旧的快照指针集中保留（包一层 usize 以满足 Send），等进程退出前不释放（reload 极少、
+/// 每份仅几十字节），避免与正在读的钩子线程产生释放竞态。
+static HOT_CFG_OLD: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+#[inline]
+fn hot() -> HotCfg {
+  let p = HOT_CFG.load(Ordering::Acquire);
+  if p.is_null() { HotCfg::default_() } else { unsafe { *p } }
+}
+
+fn refresh_hot_cfg() {
+  let hc = with_config(|c| {
+    let mg = c.raw.get("MouseGesture");
+    let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
+    let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
+    HotCfg {
+      gs_open: gb("Open", true),
+      wheel_switch: gb("WheelSwitch", true),
+      start_dist: gi("StartDistance", 16) as i32,
+      timeout: gi("Timeout", 1000) as u64,
+      fast_paste: c.get_bool("FastPaste", true),
+      alt_drag: c.get_bool("AltDrag", true),
+      wheel_alt: c.get_bool("WheelAltControl", true),
+      auto_clip: c.get_bool("AutoClip", false),
+      quick_jump: c.get_bool("QuickJump", false),
+      wheel_edge_open: c.raw.get("WheelEdge").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(true),
+      hot_corner_open: c.raw.get("HotCorner").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false),
+    }
+  }).unwrap_or(HotCfg::default_());
+  let boxed = Box::into_raw(Box::new(hc));
+  let old = HOT_CFG.swap(boxed, Ordering::AcqRel);
+  if !old.is_null() { HOT_CFG_OLD.lock().unwrap().push(old as usize); }
+  // IME 状态轮询仅在需要（显示输入法提示或大写锁定 LED）时开启，否则停掉定时器。
+  update_ime_timer();
 }
 pub fn main_hwnd() -> w::HWND { MAIN_HWND.load(Ordering::SeqCst) }
 pub fn is_paused() -> bool { PAUSED.load(Ordering::SeqCst) }
@@ -191,7 +244,8 @@ pub fn start() -> Result<(), ()> {
 
   register_hotkeys();
   log("start: hotkeys done");
-  unsafe { w::SetTimer(hwnd, TIMER_CHECK_IME, 100, std::ptr::null_mut()); }
+  // 配置快照（无锁热路径）+ 按需 IME 轮询（仅 ShowIme/CapsLockLed 开启时才起定时器）
+  refresh_hot_cfg();
 
   log("start: entering message loop");
   let mut msg = w::MSG::default();
@@ -279,7 +333,14 @@ pub fn log_diag(msg: &str) {
     }
   }
 }
-fn log_start(msg: &str) { log_diag(msg); }
+/// 热路径（低层钩子）日志默认关闭，避免每次右键/移动都同步写盘拖慢输入。
+/// 设 MI_DEBUG=1 可开启用于排障。
+fn debug_on() -> bool {
+  static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+  *ON.get_or_init(|| std::env::var("MI_DEBUG").map(|v| v == "1").unwrap_or(false))
+}
+#[inline]
+fn log_start(msg: &str) { if debug_on() { log_diag(msg); } }
 
 fn hwnd_class(hwnd: w::HWND) -> String {
   if hwnd == 0 { return String::new(); }
@@ -396,6 +457,17 @@ pub fn reload_config() {
   register_hotkeys();
   crate::tray::update_icon();
   crate::osd::update_ime_and_caps(true);
+}
+
+/// 只有确实需要监控输入法/大写锁定时才开启 100ms 轮询定时器，否则关闭，避免无谓 CPU 唤醒。
+pub fn update_ime_timer() {
+  let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+  if hwnd == 0 { return; }
+  let need = with_config(|c| c.get_bool("ShowIme", false) || c.get_bool("CapsLockLed", false)).unwrap_or(false);
+  unsafe {
+    if need { w::SetTimer(hwnd, TIMER_CHECK_IME, 100, std::ptr::null_mut()); }
+    else { w::KillTimer(hwnd, TIMER_CHECK_IME); }
+  }
 }
 
 fn register_hotkeys() {
@@ -560,19 +632,11 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: usize, lp: isize) -> isize {
   }
   if paused { return w::CallNextHookEx(hook, code, wp, lp); }
 
-  let (gs_open, wheel_switch, start_dist, timeout) = with_config(|c| {
-    let mg = c.raw.get("MouseGesture");
-    let gb = |k: &str, d: bool| mg.and_then(|x| x.get(k)).and_then(Value::as_bool).unwrap_or(d);
-    let gi = |k: &str, d: i64| mg.and_then(|x| x.get(k)).and_then(Value::as_i64).unwrap_or(d);
-    (gb("Open", true), gb("WheelSwitch", true), gi("StartDistance", 16) as i32, gi("Timeout", 1000) as u64)
-  }).unwrap_or((true, true, 16, 1000));
+  // 热路径：一次无锁拷贝出全部开关（原为多次 Mutex 加锁，鼠标移动时造成抖动）
+  let hc = hot();
+  let (gs_open, wheel_switch, start_dist, timeout) = (hc.gs_open, hc.wheel_switch, hc.start_dist, hc.timeout);
   let (fast_paste, alt_drag, wheel_alt, auto_clip, quick_jump, wheel_edge_open, hot_corner_open)
-    = with_config(|c| (
-      c.get_bool("FastPaste", true), c.get_bool("AltDrag", true), c.get_bool("WheelAltControl", true),
-      c.get_bool("AutoClip", false), c.get_bool("QuickJump", false),
-      c.raw.get("WheelEdge").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(true),
-      c.raw.get("HotCorner").and_then(|x| x.get("Open")).and_then(Value::as_bool).unwrap_or(false)))
-    .unwrap_or((true, true, true, false, false, true, false));
+    = (hc.fast_paste, hc.alt_drag, hc.wheel_alt, hc.auto_clip, hc.quick_jump, hc.wheel_edge_open, hc.hot_corner_open);
 
   let alt_raw = w::GetAsyncKeyState(w::VK_MENU as i32);
   let alt_held = (alt_raw & 0x8000u16 as i16) != 0;
